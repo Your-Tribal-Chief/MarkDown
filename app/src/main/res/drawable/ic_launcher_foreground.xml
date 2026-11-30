@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A frosted tile carrying an "M" and a down arrow: Markdown in, document out. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#40FFFFFF" android:strokeColor="#CCFFFFFF" android:strokeWidth="1.5"
+        android:pathData="M30,36h48a6,6 0,0 1,6 6v24a6,6 0,0 1,-6 6h-48a6,6 0,0 1,-6 -6v-24a6,6 0,0 1,6 -6z" />
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M33,64V44h6l6,8 6,-8h6v20h-6V53l-6,8 -6,-8v11z" />
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M66,44h6v10h6l-9,10 -9,-10h6z" />
+</vector>
