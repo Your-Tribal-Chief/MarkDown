@@ -20,9 +20,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
 
 /** Compose smoke test (Robolectric): the tab bar renders every tab and selection follows taps. */
 @RunWith(AndroidJUnit4::class)
+@Config(application = android.app.Application::class)
 class NavBarUiTest {
     @get:Rule val compose = createComposeRule()
 
