@@ -1,5 +1,6 @@
 package dev.markforge.app.ui
 
+import android.net.Uri
 import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import dev.markforge.core.data.repo.LibraryRepository
 import dev.markforge.core.data.repo.RecentFilesRepository
 import dev.markforge.core.designsystem.component.GlassPillButton
 import dev.markforge.core.designsystem.component.LargeTitle
@@ -44,16 +46,33 @@ import dev.markforge.core.model.DocumentRef
 import dev.markforge.core.model.DocumentType
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
+import java.io.File
 
-class LibraryViewModel(private val recents: RecentFilesRepository) : ViewModel() {
+class LibraryViewModel(
+    private val recents: RecentFilesRepository,
+    private val library: LibraryRepository,
+) : ViewModel() {
     val items: StateFlow<List<DocumentRef>?> =
         recents.observeRecent().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
+    val saved: StateFlow<List<DocumentRef>> = library.observeFiles()
+        .map { files -> files.map { DocumentRef(Uri.fromFile(it).toString(), it.name, DocumentType.MARKDOWN, it.length(), it.lastModified()) } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     fun remove(uri: String) {
         viewModelScope.launch { recents.remove(uri) }
+    }
+
+    /** Deletes a note saved from Quick Paste (and its recents entry). */
+    fun deleteSaved(ref: DocumentRef) {
+        viewModelScope.launch {
+            Uri.parse(ref.uri).path?.let { library.delete(File(it)) }
+            recents.remove(ref.uri)
+        }
     }
 }
 
@@ -66,6 +85,7 @@ fun LibraryScreen(
     viewModel: LibraryViewModel = koinViewModel(),
 ) {
     val items by viewModel.items.collectAsStateWithLifecycle()
+    val saved by viewModel.saved.collectAsStateWithLifecycle()
     LazyColumn(
         modifier = Modifier.fillMaxSize().statusBarsPadding(),
         contentPadding = PaddingValues(top = 12.dp, bottom = contentPadding.calculateBottomPadding()),
@@ -94,14 +114,33 @@ fun LibraryScreen(
                 }
             }
         }
-        items(list.orEmpty(), key = { it.uri }) { ref ->
-            RecentRow(ref, onOpen = { onOpenRecent(ref) }, onRemove = { viewModel.remove(ref.uri) })
+        if (!list.isNullOrEmpty()) {
+            item { SectionLabel("Recent") }
+        }
+        items(list.orEmpty(), key = { "r:" + it.uri }) { ref ->
+            RecentRow(ref, onOpen = { onOpenRecent(ref) }, onRemove = { viewModel.remove(ref.uri) }, removeLabel = "Remove ${ref.displayName} from recents")
+        }
+        if (saved.isNotEmpty()) {
+            item { SectionLabel("Saved in MarkForge") }
+        }
+        items(saved, key = { "s:" + it.uri }) { ref ->
+            RecentRow(ref, onOpen = { onOpenRecent(ref) }, onRemove = { viewModel.deleteSaved(ref) }, removeLabel = "Delete ${ref.displayName}")
         }
     }
 }
 
 @Composable
-private fun RecentRow(ref: DocumentRef, onOpen: () -> Unit, onRemove: () -> Unit) {
+private fun SectionLabel(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 22.dp, top = 8.dp),
+    )
+}
+
+@Composable
+private fun RecentRow(ref: DocumentRef, onOpen: () -> Unit, onRemove: () -> Unit, removeLabel: String) {
     LiquidGlassCard(
         modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
         onClick = onOpen,
@@ -119,7 +158,7 @@ private fun RecentRow(ref: DocumentRef, onOpen: () -> Unit, onRemove: () -> Unit
                 )
             }
             IconButton(onClick = onRemove) {
-                Icon(MarkForgeIcons.Close, contentDescription = "Remove ${ref.displayName} from recents", Modifier.size(18.dp))
+                Icon(MarkForgeIcons.Close, contentDescription = removeLabel, Modifier.size(18.dp))
             }
         }
     }

@@ -8,6 +8,6 @@ import org.koin.dsl.module
 
 val appModule = module {
     viewModel { AppViewModel(get(), get(), get(), get()) }
-    viewModel { LibraryViewModel(get()) }
+    viewModel { LibraryViewModel(get(), get()) }
     viewModel { SettingsViewModel(get()) }
 }

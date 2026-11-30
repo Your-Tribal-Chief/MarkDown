@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -118,6 +119,7 @@ fun GlassPillButton(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     prominent: Boolean = false,
+    enabled: Boolean = true,
 ) {
     val tint = Color(LocalGlassConfig.current.tintArgb)
     val label: @Composable (Color) -> Unit = { color ->
@@ -136,7 +138,12 @@ fun GlassPillButton(
     if (prominent) {
         val top = lerp(tint, Color.White, 0.12f)
         val bottom = lerp(tint, Color.Black, 0.28f)
-        LiquidGlassSurface(modifier = modifier, shape = CircleShape, onClick = onClick, elevation = 6.dp) {
+        LiquidGlassSurface(
+            modifier = modifier.alpha(if (enabled) 1f else 0.45f),
+            shape = CircleShape,
+            onClick = if (enabled) onClick else null,
+            elevation = if (enabled) 6.dp else 0.dp,
+        ) {
             Box(
                 Modifier
                     .clip(CircleShape)
@@ -144,7 +151,11 @@ fun GlassPillButton(
             ) { label(Color.White) }
         }
     } else {
-        LiquidGlassSurface(modifier = modifier, shape = CircleShape, onClick = onClick) {
+        LiquidGlassSurface(
+            modifier = modifier.alpha(if (enabled) 1f else 0.45f),
+            shape = CircleShape,
+            onClick = if (enabled) onClick else null,
+        ) {
             label(MaterialTheme.colorScheme.onSurface)
         }
     }

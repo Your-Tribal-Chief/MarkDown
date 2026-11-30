@@ -92,4 +92,53 @@ object MarkForgeIcons {
     val Close: ImageVector by lazy {
         line("Close") { moveTo(6f, 6f); lineTo(18f, 18f); moveTo(18f, 6f); lineTo(6f, 18f) }
     }
+
+    val Search: ImageVector by lazy {
+        line("Search") {
+            circle(10.5f, 10.5f, 6f)
+            moveTo(15f, 15f); lineTo(20f, 20f)
+        }
+    }
+
+    val Contents: ImageVector by lazy {
+        line("Contents") {
+            moveTo(4f, 6f); lineTo(20f, 6f)
+            moveTo(8f, 10f); lineTo(20f, 10f)
+            moveTo(8f, 14f); lineTo(20f, 14f)
+            moveTo(4f, 18f); lineTo(20f, 18f)
+        }
+    }
+
+    val More: ImageVector by lazy {
+        line("More") {
+            circle(12f, 5.5f, 0.9f)
+            circle(12f, 12f, 0.9f)
+            circle(12f, 18.5f, 0.9f)
+        }
+    }
+
+    val ChevronUp: ImageVector by lazy {
+        line("ChevronUp") { moveTo(6f, 15f); lineTo(12f, 9f); lineTo(18f, 15f) }
+    }
+
+    val ChevronDown: ImageVector by lazy {
+        line("ChevronDown") { moveTo(6f, 9f); lineTo(12f, 15f); lineTo(18f, 9f) }
+    }
+
+    val Palette: ImageVector by lazy {
+        line("Palette") {
+            moveTo(12f, 3.5f)
+            arcTo(8.5f, 8.5f, 0f, true, false, 12f, 20.5f)
+            lineTo(13.2f, 20.5f)
+            arcTo(1.6f, 1.6f, 0f, false, false, 14.1f, 17.6f)
+            arcTo(1.6f, 1.6f, 0f, false, true, 15.3f, 15f)
+            lineTo(17f, 15f)
+            arcTo(3.5f, 3.5f, 0f, false, false, 20.5f, 11.5f)
+            arcTo(8.5f, 8.2f, 0f, false, false, 12f, 3.5f)
+            close()
+            circle(8f, 11f, 1f)
+            circle(11f, 7.5f, 1f)
+            circle(15.5f, 8.5f, 1f)
+        }
+    }
 }

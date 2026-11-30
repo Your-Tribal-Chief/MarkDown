@@ -44,7 +44,9 @@ import dev.markforge.core.designsystem.theme.LocalHazeState
 import dev.markforge.core.designsystem.theme.MarkForgeTheme
 import dev.markforge.core.model.DocumentType
 import dev.markforge.feature.latex.LatexHomeScreen
-import dev.markforge.feature.markdown.PasteScreen
+import dev.markforge.feature.markdown.paste.PasteScreen
+import dev.markforge.feature.markdown.reader.ReaderScreen
+import dev.markforge.feature.markdown.reader.ReaderSource
 import dev.markforge.feature.pdf.PdfHomeScreen
 import dev.markforge.feature.settings.SettingsScreen
 
@@ -69,7 +71,7 @@ fun MarkForgeRoot(appViewModel: AppViewModel) {
         LaunchedEffect(appViewModel) {
             appViewModel.events.collect { event ->
                 when (event) {
-                    is AppEvent.OpenPreview -> nav.navigate(Routes.preview(event.ref.uri, event.ref.type))
+                    is AppEvent.OpenPreview -> nav.navigate(Routes.forDocument(event.ref.uri, event.ref.type))
                     AppEvent.GoToPaste -> nav.navigateToTab(TopLevelDestination.PASTE)
                     is AppEvent.Message -> snackbar.showSnackbar(event.text)
                 }
@@ -94,10 +96,24 @@ fun MarkForgeRoot(appViewModel: AppViewModel) {
                                 contentPadding = TabBarClearance,
                                 onOpenFile = { pickFile.launch(OPENABLE_TYPES) },
                                 onOpenPaste = { nav.navigateToTab(TopLevelDestination.PASTE) },
-                                onOpenRecent = { nav.navigate(Routes.preview(it.uri, it.type)) },
+                                onOpenRecent = { nav.navigate(Routes.forDocument(it.uri, it.type)) },
                             )
                         }
-                        composable(TopLevelDestination.PASTE.route) { PasteScreen(TabBarClearance) }
+                        composable(TopLevelDestination.PASTE.route) {
+                            PasteScreen(TabBarClearance, onPreview = { nav.navigate(Routes.PASTE_PREVIEW) })
+                        }
+                        composable(Routes.PASTE_PREVIEW) {
+                            ReaderScreen(ReaderSource.PasteDraft, onBack = { nav.popBackStack() })
+                        }
+                        composable(
+                            Routes.READER_PATTERN,
+                            arguments = listOf(navArgument(Routes.ARG_URI) { type = NavType.StringType; defaultValue = "" }),
+                        ) { entry ->
+                            ReaderScreen(
+                                ReaderSource.Document(entry.arguments?.getString(Routes.ARG_URI).orEmpty()),
+                                onBack = { nav.popBackStack() },
+                            )
+                        }
                         composable(TopLevelDestination.LATEX.route) { LatexHomeScreen(TabBarClearance) }
                         composable(TopLevelDestination.PDF.route) {
                             PdfHomeScreen(TabBarClearance, onOpenPdf = { pickFile.launch(arrayOf("application/pdf")) })

@@ -2,6 +2,7 @@ package dev.markforge.core.data.repo
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -26,6 +27,15 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
     val readerThemeId: Flow<String> =
         prefs.map { it[READER_THEME] ?: ReaderThemePresets.GlassLight.id }.distinctUntilChanged()
 
+    /** The reader theme the user picked, or null if they never picked one (the reader then follows light/dark). */
+    val readerThemeChoice: Flow<String?> = prefs.map { it[READER_THEME] }.distinctUntilChanged()
+
+    val codeLineNumbers: Flow<Boolean> = prefs.map { it[LINE_NUMBERS] ?: false }.distinctUntilChanged()
+
+    suspend fun setCodeLineNumbers(on: Boolean) {
+        store.edit { it[LINE_NUMBERS] = on }
+    }
+
     suspend fun setGlassConfig(config: GlassStyleConfig) {
         store.edit { it[GLASS] = ThemeCodec.encodeGlass(config.clamped()) }
     }
@@ -43,5 +53,6 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
     private companion object {
         val GLASS = stringPreferencesKey("glass_config_json")
         val READER_THEME = stringPreferencesKey("reader_theme_id")
+        val LINE_NUMBERS = booleanPreferencesKey("code_line_numbers")
     }
 }

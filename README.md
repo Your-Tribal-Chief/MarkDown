@@ -2,7 +2,7 @@
 
 An offline Android reader and studio for Markdown, LLM output, LaTeX and PDF, with an iOS 26–style Liquid Glass interface.
 
-> **Status: Phase 1 of 4.** This build contains the app shell, the Liquid Glass design system and its customizer, the data layer, file opening ("Open with MarkForge" and the share sheet), a plain-text viewer and a basic PDF page viewer. The features listed under *Roadmap* are not in the app yet.
+> **Status: Phase 2 of 4.** Phase 1 (shell, Liquid Glass design system, data layer, file opening) and Phase 2 (Markdown reader and Quick Paste) are in. The full PDF reader and the LaTeX studio are not in the app yet; see *Roadmap*.
 
 The debug APK is built by GitHub Actions on every push: open the latest run under **Actions → build** and download the `MarkForge-debug-apk` artifact.
 
@@ -11,7 +11,10 @@ The debug APK is built by GitHub Actions on every push: open the latest run unde
 - **Liquid Glass chrome**: floating pill tab bar with a spring-animated selection lens, glass cards, pills and top bars. Real backdrop blur on Android 12+ (via [Haze](https://github.com/chrisbanes/haze)); a denser frosted fill on Android 8–11. Specular rim, inner luminosity and press springs on every glass surface.
 - **Glass customizer** (Settings): Liquid Glass / Material You / Flat, light/dark/system, blur, frost, edge sheen, tint, and a moving/still/plain mesh backdrop. Changes preview live and persist in DataStore.
 - **Opening files**: system picker, recent-files library (Room), and "Open with MarkForge" / share targets for `.md`, `.markdown`, `.txt`, `.tex` and `.pdf`, including files that WhatsApp and Telegram send as `application/octet-stream`. Text shared from another app (e.g. a copied ChatGPT answer) lands in Quick Paste.
-- **Viewers (temporary)**: plain text for Markdown/LaTeX, page rendering for PDFs with `PdfRenderer`.
+- **Markdown reader** (fully offline): CommonMark + GFM via markdown-it (tables that scroll sideways, task lists, footnotes, `> [!NOTE]`/`[!TIP]`/`[!IMPORTANT]`/`[!WARNING]`/`[!CAUTION]` callouts), highlight.js code blocks with a language label, Copy button and optional line numbers, **MathJax 3.2.2** (SVG output) and **Mermaid 11** diagrams, a contents sheet, find-in-document, reading progress, reading-theme switcher, and Export as PDF through Android's print dialog. Raw HTML in Markdown is allowed but scripts, event handlers and `javascript:` links are stripped.
+- **LLM math handling**: before Markdown parsing, `MathNormalizer` lifts out `$…$`, `$$…$$`, `\(…\)`, `\[…\]` and bare `\begin{align}`-style environments, so `_`, `\\` and `|` inside formulas are never mangled. `$` inside fenced code or inline code is never treated as math, and prices like "$5 and $10" stay text (Pandoc's rules).
+- **Quick Paste**: paste box with *Paste from clipboard* and *Clear*; *Preview* opens the reader in temporary mode (the draft lives only in the app's cache until you clear it); from there *Save* writes a `.md` to the in-app library, or *Export .md to a folder* writes anywhere through the system file picker. Text shared to MarkForge from another app lands in the paste box.
+- **Viewers**: LaTeX/BibTeX source as plain text, PDFs as rendered pages (the full PDF reader is Phase 3).
 - **Fonts bundled**: Noto Sans, Noto Serif, Noto Sans Bengali, JetBrains Mono.
 - **Reading themes defined**: 8 presets (Liquid Glass Light/Dark, Warm Paper, AMOLED Midnight, Nord, Academic Serif, GitHub Clean, Dracula), contrast-tested against WCAG (body text ≥ 7:1, links and headings ≥ 4.5:1). The reader that uses them arrives in Phase 2.
 
@@ -20,7 +23,7 @@ The debug APK is built by GitHub Actions on every push: open the latest run unde
 | Phase | Scope |
 |---|---|
 | 1 ✅ | Gradle modules, CI, data layer, Liquid Glass design system + customizer, app shell, intent routing |
-| 2 | Markdown reader: CommonMark + GFM, offline MathJax 3 (incl. `\[…\]` / `\(…\)` LLM delimiters), Highlight.js, Mermaid, TOC, search, export to PDF; Quick Paste with temporary read mode and Save as `.md` |
+| 2 ✅ | Markdown reader: CommonMark + GFM, offline MathJax 3 (incl. `\[…\]` / `\(…\)` LLM delimiters), Highlight.js, Mermaid, TOC, search, export to PDF; Quick Paste with temporary read mode and Save as `.md` |
 | 3 | Full PDF reader (zoom, thumbnails, page jump, Sepia/Dark/Night/custom color matrices); reader Theme Studio |
 | 4 | LaTeX studio: projects, templates, image import, editor with snippets, and an **on-device pdfTeX engine compiled to WebAssembly**, with the TeX package set **bundled inside the APK** so compiling works offline from first launch. Multi-pass + BibTeX, log parsing with tap-to-jump errors |
 
@@ -46,6 +49,10 @@ graph TD
 - **`:core:data`** – Room (recent files, bookmarks, custom themes), DataStore settings, SAF reads/writes with BOM handling and a size cap, file-name sanitizing and path-traversal protection, the in-app Markdown library.
 - **`:core:designsystem`** – `LiquidGlassSurface`, `LiquidGlassNavBar`, `LiquidGlassTopBar`, `LiquidGlassCard`, `GlassPillButton`, `MeshGradientBackdrop`, customizer controls, and `GlassTokens` (pure render math, unit tested).
 - **`:feature:*`** – one module per tab. Settings is complete for Phase 1; the others hold entry screens that later phases replace.
+
+### How the reader works
+
+`reader.html` (bundled in `feature/markdown/src/main/assets/reader/`) loads markdown-it, its footnote plugin and highlight.js up front; MathJax (2.2 MB) and Mermaid (2.5 MB) load only when a document actually contains math or a diagram. Kotlin sends one JSON payload (normalized Markdown, the extracted math list, and the theme as CSS variables); the page sends back the table of contents. Theme changes re-style the page without re-rendering it.
 
 ### How the glass works
 

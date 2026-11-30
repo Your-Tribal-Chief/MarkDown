@@ -44,7 +44,16 @@ class SettingsRepositoryTest {
     @Test fun readerThemeSelection() = runBlocking {
         val repo = repo()
         assertEquals("ios_glass_light", repo.readerThemeId.first())
+        assertEquals(null, repo.readerThemeChoice.first())
         repo.setReaderThemeId("nord")
         assertEquals("nord", repo.readerThemeId.first())
+        assertEquals("nord", repo.readerThemeChoice.first())
+    }
+
+    @Test fun codeLineNumbersToggle() = runBlocking {
+        val repo = repo()
+        assertEquals(false, repo.codeLineNumbers.first())
+        repo.setCodeLineNumbers(true)
+        assertEquals(true, repo.codeLineNumbers.first())
     }
 }

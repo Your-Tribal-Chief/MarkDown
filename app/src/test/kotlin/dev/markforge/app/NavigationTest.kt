@@ -35,4 +35,17 @@ class NavigationTest {
         assertTrue(Routes.showsTabBar(null))
         assertFalse(Routes.showsTabBar(Routes.PREVIEW_PATTERN))
     }
+
+    @Test fun markdownAndTextOpenInReaderOthersInViewer() {
+        assertTrue(Routes.forDocument("content://a/1", DocumentType.MARKDOWN).startsWith("reader?uri="))
+        assertTrue(Routes.forDocument("content://a/2", DocumentType.TEXT).startsWith("reader?uri="))
+        assertTrue(Routes.forDocument("content://a/3", DocumentType.PDF).startsWith("preview/PDF?uri="))
+        assertTrue(Routes.forDocument("content://a/4", DocumentType.TEX).startsWith("preview/TEX?uri="))
+    }
+
+    @Test fun readersHideTheTabBar() {
+        assertFalse(Routes.showsTabBar(Routes.READER_PATTERN))
+        assertFalse(Routes.showsTabBar(Routes.PASTE_PREVIEW))
+        assertTrue(Routes.showsTabBar("paste"))
+    }
 }

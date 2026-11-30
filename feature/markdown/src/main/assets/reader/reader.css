@@ -1,0 +1,100 @@
+@font-face { font-family: "JetBrains Mono"; src: url("fonts/jetbrains_mono_regular.ttf"); font-weight: 400; }
+@font-face { font-family: "MF Bengali"; src: url("fonts/NotoSansBengali-Regular.ttf"); font-weight: 400; }
+@font-face { font-family: "MF Bengali"; src: url("fonts/NotoSansBengali-Bold.ttf"); font-weight: 700; }
+
+:root {
+  --bg: #f5f7fb; --fg: #1c1c1e; --accent: #0060cc; --heading: #0b0b0f; --code-bg: #e9edf5;
+  --font: system-ui, Roboto, "MF Bengali", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, monospace, "MF Bengali";
+  --size: 17px; --lh: 1.6; --para: 0.9em; --maxw: 720px; --margin: 20px;
+  --top-inset: 0px; --bottom-inset: 0px;
+  --rule: rgba(127,127,127,.28); --soft: rgba(127,127,127,.10);
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--fg);
+  font-family: var(--font); font-size: var(--size); line-height: var(--lh);
+  overflow-wrap: break-word; -webkit-tap-highlight-color: transparent;
+}
+#content {
+  max-width: var(--maxw); margin: 0 auto;
+  padding: calc(var(--top-inset) + 8px) var(--margin) calc(var(--bottom-inset) + 64px);
+}
+p, ul, ol, dl, table, pre, blockquote, .code-block, .table-wrap, details, figure { margin: 0 0 var(--para); }
+h1, h2, h3, h4, h5, h6 { color: var(--heading); line-height: 1.25; margin: 1.6em 0 .55em; font-weight: 700; scroll-margin-top: calc(var(--top-inset) + 12px); }
+h1 { font-size: 1.85em; letter-spacing: -.02em; margin-top: .6em; }
+h2 { font-size: 1.45em; letter-spacing: -.01em; padding-bottom: .25em; border-bottom: 1px solid var(--rule); }
+h3 { font-size: 1.2em; } h4 { font-size: 1.05em; } h5, h6 { font-size: .95em; opacity: .85; }
+a { color: var(--accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
+strong { font-weight: 700; }
+hr { border: 0; border-top: 1px solid var(--rule); margin: 2em 0; }
+img { max-width: 100%; height: auto; border-radius: 8px; }
+ul, ol { padding-left: 1.5em; } li + li { margin-top: .25em; } li > p { margin-bottom: .4em; }
+blockquote { margin-left: 0; padding: .2em 0 .2em 1em; border-left: 3px solid var(--accent); color: inherit; opacity: .92; }
+mark { background: rgba(255, 214, 10, .45); color: inherit; border-radius: 2px; }
+
+/* inline code */
+code { font-family: var(--mono); font-size: .86em; background: var(--code-bg); padding: .12em .35em; border-radius: 5px; }
+pre code { background: none; padding: 0; border-radius: 0; font-size: .84em; }
+
+/* code blocks */
+.code-block { border-radius: 12px; background: var(--code-bg); overflow: hidden; border: 1px solid var(--soft); }
+.code-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px 6px 14px; font: 600 12px/1 var(--mono); opacity: .8; border-bottom: 1px solid var(--soft); }
+.code-copy { font: 600 12px/1 var(--font); color: var(--accent); background: transparent; border: 1px solid var(--rule); border-radius: 999px; padding: 6px 12px; }
+.code-copy.done { color: var(--fg); }
+.code-body { display: flex; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.code-body pre { margin: 0; padding: 12px 14px; flex: 1; min-width: max-content; background: transparent !important; }
+.code-body pre code.hljs { background: transparent; padding: 0; }
+.gutter { display: none; margin: 0; padding: 12px 8px 12px 12px; text-align: right; font-family: var(--mono); font-size: .84em; line-height: inherit; opacity: .45; user-select: none; border-right: 1px solid var(--soft); white-space: pre; }
+body.line-numbers .gutter { display: block; }
+
+/* tables */
+.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--rule); border-radius: 10px; }
+table { border-collapse: collapse; margin: 0; min-width: 100%; font-size: .94em; }
+th, td { padding: .5em .8em; border-bottom: 1px solid var(--rule); vertical-align: top; }
+th { text-align: left; font-weight: 700; background: var(--soft); }
+tr:last-child td { border-bottom: 0; }
+tbody tr:nth-child(even) td { background: rgba(127,127,127,.05); }
+
+/* task lists */
+li.task { list-style: none; margin-left: -1.4em; }
+li.task input { width: 1.05em; height: 1.05em; margin: 0 .45em 0 0; vertical-align: -.12em; accent-color: var(--accent); }
+
+/* callouts */
+.callout { border-left: 0; border-radius: 12px; padding: .75em 1em; opacity: 1; }
+.callout-title { font-weight: 700; margin-bottom: .3em; display: flex; gap: .45em; align-items: center; }
+.callout > :last-child { margin-bottom: 0; }
+.callout-note { background: rgba(9,105,218,.12); box-shadow: inset 3px 0 0 #0969da; }
+.callout-tip { background: rgba(26,127,55,.13); box-shadow: inset 3px 0 0 #1a7f37; }
+.callout-important { background: rgba(130,80,223,.13); box-shadow: inset 3px 0 0 #8250df; }
+.callout-warning { background: rgba(191,135,0,.16); box-shadow: inset 3px 0 0 #bf8700; }
+.callout-caution { background: rgba(207,34,46,.13); box-shadow: inset 3px 0 0 #cf222e; }
+
+/* math */
+.math.display { display: block; overflow-x: auto; overflow-y: hidden; padding: .3em 0; text-align: center; }
+mjx-container[display="true"] { overflow-x: auto; overflow-y: hidden; margin: .4em 0 !important; }
+mjx-container { max-width: 100%; }
+.math.pending { font-family: var(--mono); font-size: .85em; opacity: .6; }
+
+/* mermaid */
+.mermaid { text-align: center; overflow-x: auto; margin: 0 0 var(--para); }
+.mermaid-error { font-size: .85em; color: #cf222e; }
+
+/* footnotes */
+.footnotes { font-size: .9em; opacity: .9; }
+.footnotes-sep { margin-top: 2.5em; }
+sup.footnote-ref a { text-decoration: none; }
+
+/* search highlight from WebView find */
+::selection { background: rgba(127,140,255,.35); }
+
+/* Export as PDF: always print black on white, without screen insets or buttons. */
+@media print {
+  :root { --bg: #ffffff !important; --fg: #111111 !important; --heading: #000000 !important; --code-bg: #f4f5f7 !important; --accent: #0645ad !important; --top-inset: 0px !important; --bottom-inset: 0px !important; }
+  body { background: #ffffff !important; color: #111111 !important; }
+  #content { max-width: none; padding: 0; }
+  .code-copy { display: none; }
+  .code-block, .table-wrap, .callout, img, mjx-container, .mermaid { break-inside: avoid; }
+  h1, h2, h3 { break-after: avoid; }
+}

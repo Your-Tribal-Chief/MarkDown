@@ -1,6 +1,7 @@
 package dev.markforge.core.data
 
 import dev.markforge.core.data.repo.LibraryRepository
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -21,5 +22,6 @@ class LibraryRepositoryTest {
         assertEquals(2, repo.list().size)
         assertTrue(repo.delete(a))
         assertEquals(1, repo.list().size)
+        assertEquals(listOf(b.name), repo.observeFiles().first().map { it.name })
     }
 }

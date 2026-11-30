@@ -52,8 +52,8 @@ import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
 
 /**
- * Phase 1 viewer: plain text for .md/.tex/.txt and rendered pages for PDFs.
- * The formatted Markdown reader (Phase 2) and full PDF reader (Phase 3) replace this.
+ * Viewer for LaTeX/BibTeX source (plain text) and PDFs (rendered pages).
+ * Markdown and text open in the formatted reader instead; the full PDF reader arrives in Phase 3.
  */
 @Composable
 fun DocumentPreviewScreen(uri: String, type: DocumentType, onBack: () -> Unit) {

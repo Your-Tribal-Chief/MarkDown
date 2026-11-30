@@ -31,11 +31,22 @@ enum class TopLevelDestination(val route: String, val label: String) {
 
 object Routes {
     const val PREVIEW_PATTERN = "preview/{type}?uri={uri}"
+    const val READER_PATTERN = "reader?uri={uri}"
+    const val PASTE_PREVIEW = "paste/read"
     const val ARG_TYPE = "type"
     const val ARG_URI = "uri"
 
-    fun preview(uri: String, type: DocumentType): String =
-        "preview/${type.name}?uri=" + URLEncoder.encode(uri, "UTF-8").replace("+", "%20")
+    private fun enc(uri: String) = URLEncoder.encode(uri, "UTF-8").replace("+", "%20")
+
+    fun preview(uri: String, type: DocumentType): String = "preview/${type.name}?uri=" + enc(uri)
+
+    fun reader(uri: String): String = "reader?uri=" + enc(uri)
+
+    /** Markdown and plain text open in the formatted reader; LaTeX source and PDFs in the viewer. */
+    fun forDocument(uri: String, type: DocumentType): String = when (type) {
+        DocumentType.MARKDOWN, DocumentType.TEXT -> reader(uri)
+        else -> preview(uri, type)
+    }
 
     /** The tab bar is hidden on full-screen readers. */
     fun showsTabBar(route: String?): Boolean = route == null || TopLevelDestination.fromRoute(route) != null
