@@ -1,0 +1,154 @@
+package dev.markforge.app.ui
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.haze
+import dev.markforge.app.AppEvent
+import dev.markforge.app.AppViewModel
+import dev.markforge.app.navigation.Routes
+import dev.markforge.app.navigation.TopLevelDestination
+import dev.markforge.core.designsystem.component.GlassNavItem
+import dev.markforge.core.designsystem.component.LiquidGlassNavBar
+import dev.markforge.core.designsystem.component.MeshGradientBackdrop
+import dev.markforge.core.designsystem.theme.LocalHazeState
+import dev.markforge.core.designsystem.theme.MarkForgeTheme
+import dev.markforge.core.model.DocumentType
+import dev.markforge.feature.latex.LatexHomeScreen
+import dev.markforge.feature.markdown.PasteScreen
+import dev.markforge.feature.pdf.PdfHomeScreen
+import dev.markforge.feature.settings.SettingsScreen
+
+private val OPENABLE_TYPES = arrayOf(
+    "text/markdown", "text/x-markdown", "text/plain", "application/x-tex", "text/x-tex",
+    "application/x-latex", "application/pdf", "application/octet-stream",
+)
+
+/** Space content leaves at the bottom so the floating tab bar never covers it. */
+private val TabBarClearance = PaddingValues(bottom = 104.dp)
+
+@Composable
+fun MarkForgeRoot(appViewModel: AppViewModel) {
+    val config by appViewModel.glassConfig.collectAsStateWithLifecycle()
+    MarkForgeTheme(config) {
+        val nav = rememberNavController()
+        val snackbar = remember { SnackbarHostState() }
+        val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            uri?.let(appViewModel::openPicked)
+        }
+
+        LaunchedEffect(appViewModel) {
+            appViewModel.events.collect { event ->
+                when (event) {
+                    is AppEvent.OpenPreview -> nav.navigate(Routes.preview(event.ref.uri, event.ref.type))
+                    AppEvent.GoToPaste -> nav.navigateToTab(TopLevelDestination.PASTE)
+                    is AppEvent.Message -> snackbar.showSnackbar(event.text)
+                }
+            }
+        }
+
+        val backStack by nav.currentBackStackEntryAsState()
+        val route = backStack?.destination?.route
+        val current = TopLevelDestination.fromRoute(route) ?: TopLevelDestination.LIBRARY
+        val chromeHaze = remember { HazeState() }
+        val meshHaze = remember { HazeState() }
+
+        Box(Modifier.fillMaxSize()) {
+            // Everything in this box is what the floating tab bar refracts.
+            Box(Modifier.fillMaxSize().haze(chromeHaze)) {
+                // In-content glass (cards, pills) refracts the mesh that sits behind it.
+                MeshGradientBackdrop(Modifier.fillMaxSize().haze(meshHaze))
+                CompositionLocalProvider(LocalHazeState provides meshHaze) {
+                    NavHost(nav, startDestination = TopLevelDestination.LIBRARY.route) {
+                        composable(TopLevelDestination.LIBRARY.route) {
+                            LibraryScreen(
+                                contentPadding = TabBarClearance,
+                                onOpenFile = { pickFile.launch(OPENABLE_TYPES) },
+                                onOpenPaste = { nav.navigateToTab(TopLevelDestination.PASTE) },
+                                onOpenRecent = { nav.navigate(Routes.preview(it.uri, it.type)) },
+                            )
+                        }
+                        composable(TopLevelDestination.PASTE.route) { PasteScreen(TabBarClearance) }
+                        composable(TopLevelDestination.LATEX.route) { LatexHomeScreen(TabBarClearance) }
+                        composable(TopLevelDestination.PDF.route) {
+                            PdfHomeScreen(TabBarClearance, onOpenPdf = { pickFile.launch(arrayOf("application/pdf")) })
+                        }
+                        composable(TopLevelDestination.SETTINGS.route) { SettingsScreen(TabBarClearance) }
+                        composable(
+                            Routes.PREVIEW_PATTERN,
+                            arguments = listOf(
+                                navArgument(Routes.ARG_TYPE) { type = NavType.StringType },
+                                navArgument(Routes.ARG_URI) { type = NavType.StringType; defaultValue = "" },
+                            ),
+                        ) { entry ->
+                            val type = runCatching {
+                                DocumentType.valueOf(entry.arguments?.getString(Routes.ARG_TYPE).orEmpty())
+                            }.getOrDefault(DocumentType.TEXT)
+                            DocumentPreviewScreen(
+                                uri = entry.arguments?.getString(Routes.ARG_URI).orEmpty(),
+                                type = type,
+                                onBack = { nav.popBackStack() },
+                            )
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = Routes.showsTabBar(route),
+                modifier = Modifier.align(Alignment.BottomCenter),
+                enter = slideInVertically { it } + fadeIn(),
+                exit = slideOutVertically { it } + fadeOut(),
+            ) {
+                CompositionLocalProvider(LocalHazeState provides chromeHaze) {
+                    LiquidGlassNavBar(
+                        items = TopLevelDestination.entries.map { GlassNavItem(it.label, it.icon) },
+                        selectedIndex = current.ordinal,
+                        onSelect = { nav.navigateToTab(TopLevelDestination.entries[it]) },
+                    )
+                }
+            }
+            SnackbarHost(
+                snackbar,
+                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 96.dp),
+            )
+        }
+    }
+}
+
+private fun NavHostController.navigateToTab(tab: TopLevelDestination) {
+    navigate(tab.route) {
+        popUpTo(graph.findStartDestination().id) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
+}

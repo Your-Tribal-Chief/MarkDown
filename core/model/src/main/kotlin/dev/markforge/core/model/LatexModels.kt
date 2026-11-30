@@ -1,0 +1,53 @@
+package dev.markforge.core.model
+
+data class LatexProject(
+    val name: String,
+    val rootPath: String,
+    val mainFile: String = "main.tex",
+    val createdEpochMs: Long = 0L,
+)
+
+enum class LatexFileKind(val extensions: Set<String>) {
+    TEX(setOf("tex", "ltx")),
+    BIB(setOf("bib")),
+    STY(setOf("sty")),
+    CLS(setOf("cls")),
+    IMAGE(setOf("png", "jpg", "jpeg", "webp", "eps")),
+    PDF(setOf("pdf")),
+    OTHER(emptySet());
+
+    companion object {
+        fun of(fileName: String): LatexFileKind {
+            val ext = DocumentType.extensionOf(fileName) ?: return OTHER
+            return entries.firstOrNull { ext in it.extensions } ?: OTHER
+        }
+    }
+}
+
+data class LatexFile(
+    val relativePath: String,
+    val kind: LatexFileKind,
+    val sizeBytes: Long = 0L,
+    val isDirectory: Boolean = false,
+)
+
+enum class Severity { ERROR, WARNING, BADBOX }
+
+data class CompileError(
+    val message: String,
+    val severity: Severity,
+    val file: String? = null,
+    val line: Int? = null,
+)
+
+data class CompileResult(
+    val success: Boolean,
+    val pdfPath: String?,
+    val log: String,
+    val diagnostics: List<CompileError>,
+    val passes: Int,
+    val durationMs: Long,
+) {
+    val errors: List<CompileError> get() = diagnostics.filter { it.severity == Severity.ERROR }
+    val warnings: List<CompileError> get() = diagnostics.filter { it.severity != Severity.ERROR }
+}

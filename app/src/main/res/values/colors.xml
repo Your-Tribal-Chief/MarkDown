@@ -1,0 +1,6 @@
+<resources>
+    <color name="window_light">#FFEEF1F8</color>
+    <color name="window_dark">#FF0B0D14</color>
+    <color name="icon_bg_top">#FF8C9BFF</color>
+    <color name="icon_bg_bottom">#FF5A3FD6</color>
+</resources>

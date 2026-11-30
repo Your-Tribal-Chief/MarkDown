@@ -1,0 +1,84 @@
+name: build
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      GRADLE: ./gradlew --no-daemon --stacktrace -Dorg.gradle.jvmargs=-Xmx4g
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - run: chmod +x gradlew
+
+      # Per-module gates, in dependency order. A failing gate stops the build.
+      - name: "Gate 1: core:model"
+        run: set -o pipefail; $GRADLE :core:model:build 2>&1 | tee -a build-log.txt
+      - name: "Gate 2: core:data"
+        run: set -o pipefail; $GRADLE :core:data:assembleDebug :core:data:testDebugUnitTest 2>&1 | tee -a build-log.txt
+      - name: "Gate 3: core:designsystem"
+        run: set -o pipefail; $GRADLE :core:designsystem:assembleDebug :core:designsystem:testDebugUnitTest 2>&1 | tee -a build-log.txt
+      - name: "Gate 4: feature:markdown"
+        run: set -o pipefail; $GRADLE :feature:markdown:assembleDebug :feature:markdown:testDebugUnitTest 2>&1 | tee -a build-log.txt
+      - name: "Gate 5: feature:latex"
+        run: set -o pipefail; $GRADLE :feature:latex:assembleDebug :feature:latex:testDebugUnitTest 2>&1 | tee -a build-log.txt
+      - name: "Gate 6: feature:pdf"
+        run: set -o pipefail; $GRADLE :feature:pdf:assembleDebug :feature:pdf:testDebugUnitTest 2>&1 | tee -a build-log.txt
+      - name: "Gate 7: feature:settings"
+        run: set -o pipefail; $GRADLE :feature:settings:assembleDebug :feature:settings:testDebugUnitTest 2>&1 | tee -a build-log.txt
+      - name: "Gate 8: app"
+        run: set -o pipefail; $GRADLE :app:assembleDebug :app:testDebugUnitTest 2>&1 | tee -a build-log.txt
+
+      - name: Full verification (all tests, lint, APK)
+        run: set -o pipefail; $GRADLE :core:model:test testDebugUnitTest lintDebug assembleDebug 2>&1 | tee -a build-log.txt
+
+      - name: Inspect APK
+        run: |
+          APK=$(ls app/build/outputs/apk/debug/*.apk | head -n1)
+          SIZE=$(du -h "$APK" | cut -f1)
+          FONTS=$(unzip -l "$APK" | grep -c 'res/font/' || true)
+          TESTS=$(find . -path '*/build/test-results/*' -name '*.xml' -exec grep -ho 'tests="[0-9]*"' {} + | grep -o '[0-9]*' | paste -sd+ | bc)
+          FAILS=$(find . -path '*/build/test-results/*' -name '*.xml' -exec grep -ho 'failures="[0-9]*"' {} + | grep -o '[0-9]*' | paste -sd+ | bc)
+          echo "::notice title=APK verified::$(basename "$APK") size=$SIZE bundled_fonts=$FONTS unit_tests=$TESTS failures=$FAILS"
+          { echo "### MarkForge debug APK"; echo "- File: $(basename "$APK")"; echo "- Size: $SIZE"; echo "- Bundled fonts: $FONTS"; echo "- Unit tests run: $TESTS, failures: $FAILS"; } >> "$GITHUB_STEP_SUMMARY"
+          cp "$APK" MarkForge-debug.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MarkForge-debug-apk
+          path: MarkForge-debug.apk
+          if-no-files-found: error
+
+      - name: Report failure details
+        if: failure()
+        run: python3 .github/scripts/annotate_failures.py build-log.txt
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: reports
+          path: |
+            build-log.txt
+            **/build/reports/
+            **/build/test-results/
+          if-no-files-found: ignore
