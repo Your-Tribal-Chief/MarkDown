@@ -25,7 +25,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,8 +74,9 @@ private sealed interface Loaded<out T> {
 
 @Composable
 private fun PlainText(uri: String, type: DocumentType, files: SafFileRepository = koinInject()) {
-    val state by produceState<Loaded<List<String>>>(Loaded.Loading, uri) {
-        value = runCatching { files.readText(Uri.parse(uri)) }.fold(
+    var state by remember(uri) { mutableStateOf<Loaded<List<String>>>(Loaded.Loading) }
+    LaunchedEffect(uri) {
+        state = runCatching { files.readText(Uri.parse(uri)) }.fold(
             onSuccess = { text -> Loaded.Ready(text.lines().chunked(40).map { it.joinToString("\n") }) },
             onFailure = { Loaded.Failed(it.message ?: "Couldn't read the file.") },
         )
@@ -111,8 +115,9 @@ private class PdfDoc(val pfd: ParcelFileDescriptor, val renderer: PdfRenderer) {
 @Composable
 private fun PdfPages(uri: String) {
     val context = LocalContext.current
-    val doc by produceState<Loaded<PdfDoc>>(Loaded.Loading, uri) {
-        value = withContext(Dispatchers.IO) {
+    var doc by remember(uri) { mutableStateOf<Loaded<PdfDoc>>(Loaded.Loading) }
+    LaunchedEffect(uri) {
+        doc = withContext(Dispatchers.IO) {
             runCatching {
                 val pfd = context.contentResolver.openFileDescriptor(Uri.parse(uri), "r") ?: error("Couldn't open the PDF.")
                 PdfDoc(pfd, PdfRenderer(pfd))
@@ -140,8 +145,9 @@ private fun PdfPages(uri: String) {
 @Composable
 private fun PdfPage(doc: PdfDoc, index: Int, widthPx: Int) {
     // PdfRenderer allows one open page at a time, so every page access goes through the lock.
-    val bitmap by produceState<Bitmap?>(null, doc, index, widthPx) {
-        value = withContext(Dispatchers.IO) {
+    var bitmap by remember(doc, index, widthPx) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(doc, index, widthPx) {
+        bitmap = withContext(Dispatchers.IO) {
             doc.lock.withLock {
                 runCatching {
                     doc.renderer.openPage(index).use { page ->
