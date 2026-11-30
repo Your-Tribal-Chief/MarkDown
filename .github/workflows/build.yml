@@ -56,10 +56,14 @@ jobs:
           APK=$(ls app/build/outputs/apk/debug/*.apk | head -n1)
           SIZE=$(du -h "$APK" | cut -f1)
           FONTS=$(unzip -l "$APK" | grep -c 'res/font/' || true)
+          READER=$(unzip -l "$APK" | grep -c 'assets/reader/' || true)
+          for f in assets/reader/mathjax/tex-svg-full.js assets/reader/lib/markdown-it.min.js assets/reader/lib/highlight.min.js assets/reader/lib/mermaid.min.js assets/reader/reader.html; do
+            unzip -l "$APK" | grep -q "$f" || { echo "::error title=Missing offline asset::$f is not in the APK"; exit 1; }
+          done
           TESTS=$(find . -path '*/build/test-results/*' -name '*.xml' -exec grep -ho 'tests="[0-9]*"' {} + | grep -o '[0-9]*' | paste -sd+ | bc)
           FAILS=$(find . -path '*/build/test-results/*' -name '*.xml' -exec grep -ho 'failures="[0-9]*"' {} + | grep -o '[0-9]*' | paste -sd+ | bc)
-          echo "::notice title=APK verified::$(basename "$APK") size=$SIZE bundled_fonts=$FONTS unit_tests=$TESTS failures=$FAILS"
-          { echo "### MarkForge debug APK"; echo "- File: $(basename "$APK")"; echo "- Size: $SIZE"; echo "- Bundled fonts: $FONTS"; echo "- Unit tests run: $TESTS, failures: $FAILS"; } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=APK verified::$(basename "$APK") size=$SIZE bundled_fonts=$FONTS reader_assets=$READER unit_tests=$TESTS failures=$FAILS"
+          { echo "### MarkForge debug APK"; echo "- File: $(basename "$APK")"; echo "- Size: $SIZE"; echo "- Bundled fonts: $FONTS"; echo "- Offline reader assets: $READER (MathJax, markdown-it, highlight.js, Mermaid verified)"; echo "- Unit tests run: $TESTS, failures: $FAILS"; } >> "$GITHUB_STEP_SUMMARY"
           cp "$APK" MarkForge-debug.apk
 
       - uses: actions/upload-artifact@v4
