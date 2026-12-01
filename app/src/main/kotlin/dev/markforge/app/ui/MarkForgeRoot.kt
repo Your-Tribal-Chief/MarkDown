@@ -43,7 +43,11 @@ import dev.markforge.core.designsystem.component.MeshGradientBackdrop
 import dev.markforge.core.designsystem.theme.LocalHazeState
 import dev.markforge.core.designsystem.theme.MarkForgeTheme
 import dev.markforge.core.model.DocumentType
-import dev.markforge.feature.latex.LatexHomeScreen
+import android.net.Uri
+import dev.markforge.feature.latex.ui.LatexHomeScreen
+import dev.markforge.feature.latex.ui.LatexProjectScreen
+import dev.markforge.feature.pdf.reader.PdfDocumentView
+import java.io.File
 import dev.markforge.feature.markdown.paste.PasteScreen
 import dev.markforge.feature.markdown.reader.ReaderScreen
 import dev.markforge.feature.markdown.reader.ReaderSource
@@ -116,7 +120,22 @@ fun MarkForgeRoot(appViewModel: AppViewModel) {
                                 onBack = { nav.popBackStack() },
                             )
                         }
-                        composable(TopLevelDestination.LATEX.route) { LatexHomeScreen(TabBarClearance) }
+                        composable(TopLevelDestination.LATEX.route) {
+                            LatexHomeScreen(TabBarClearance, onOpenProject = { nav.navigate(Routes.latexProject(it)) })
+                        }
+                        composable(
+                            Routes.LATEX_PROJECT_PATTERN,
+                            arguments = listOf(navArgument(Routes.ARG_NAME) { type = NavType.StringType; defaultValue = "" }),
+                        ) { entry ->
+                            LatexProjectScreen(
+                                projectName = entry.arguments?.getString(Routes.ARG_NAME).orEmpty(),
+                                onBack = { nav.popBackStack() },
+                                onOpenPdf = { path -> nav.navigate(Routes.pdf(Uri.fromFile(File(path)).toString())) },
+                                pdfPreview = { path, version, modifier ->
+                                    PdfDocumentView(Uri.fromFile(File(path)).toString(), version, modifier)
+                                },
+                            )
+                        }
                         composable(TopLevelDestination.PDF.route) {
                             PdfHomeScreen(
                                 TabBarClearance,

@@ -1,0 +1,20 @@
+<!doctype html><html><head><meta charset="utf-8">
+<script src="engine/busytex_pipeline.js"></script>
+<script src="engine/markforge_tex.js"></script>
+</head><body><script>
+window.runSmoke = async function (fixture, main) {
+  const tex = window.__tex || (window.__tex = new MarkForgeTex('engine/', m => console.log('[tex] ' + m)));
+  const files = [];
+  for (const [path, binary] of fixture) {
+    const r = await fetch('fixtures/' + path);
+    files.push({ path, contents: binary ? new Uint8Array(await r.arrayBuffer()) : await r.text() });
+  }
+  const res = await tex.compile(files, main);
+  return {
+    head: res.pdf ? String.fromCharCode.apply(null, res.pdf.slice(0, 5)) : null,
+    size: res.pdf ? res.pdf.length : 0, passes: res.passes, bibtex: res.bibtex, exit: res.exitCode, millis: res.millis,
+    undefinedRefs: /There were undefined references|Reference `[^']*' on page \d+ undefined/.test(res.log),
+    errors: res.log.split('\n').filter(l => /^!|\.tex:\d+:/.test(l)).slice(0, 4)
+  };
+};
+</script></body></html>

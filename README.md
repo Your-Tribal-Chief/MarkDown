@@ -2,7 +2,7 @@
 
 An offline Android reader and studio for Markdown, LLM output, LaTeX and PDF, with an iOS 26–style Liquid Glass interface.
 
-> **Status: Phase 3 of 4.** The shell and Liquid Glass design system, the Markdown reader and Quick Paste, the PDF reader and the Theme Studio are in. The LaTeX studio (Phase 4) is not in the app yet; see *Roadmap*.
+> **Status: all 4 phases in.** Liquid Glass shell and customizer, Markdown/LLM reader with Quick Paste, PDF reader with reading themes and Theme Studio, and an on-device LaTeX studio that compiles with a real TeX engine on the phone's CPU.
 
 The debug APK is built by GitHub Actions on every push: open the latest run under **Actions → build** and download the `MarkForge-debug-apk` artifact.
 
@@ -18,7 +18,7 @@ The debug APK is built by GitHub Actions on every push: open the latest run unde
 - **PDF reading themes**: Original, Warm paper, Dark (a *smart* invert that rotates hue back so red figures stay red), Night (black and warm white, about 16:1 contrast) and Custom (any page and text colors), all as color matrices tested in pure Kotlin.
 - **Theme Studio** (Settings → Reading): edit font (Sans, Serif, Editorial, Mono, বাংলা), size, line height, paragraph spacing, text width, margins, all five colors (swatches or hex) and the code theme, with a live preview and contrast warnings; save as a new theme or update your own. Presets are never overwritten.
 - **Storage** (Settings): saved-note and temporary-file sizes, and a cleanup that keeps your paste draft.
-- **LaTeX source viewer**: `.tex`/`.bib` files open as monospace text until the LaTeX studio lands.
+- **LaTeX studio** (LaTeX tab): projects in `filesDir/latex_projects/<name>/` with five templates that are compile-tested in CI (article, two-column paper with BibTeX, math assignment, Beamer, CV); a file tree (new file/folder, rename, delete, set main file, import `.sty`/`.cls`/`.bib`/`.tex`); image import into `images/` with one-tap `\includegraphics` (WebP is converted to PNG because pdfTeX can't read WebP); a code editor with line numbers, syntax colors, auto-closing `{ } [ ] ( ) $ $`, automatic `\end{…}` after `\begin{…}`, and a snippet bar; **Compile** with multi-pass pdfLaTeX + BibTeX; an error list with plain-language hints that jumps to the line; and the PDF beside the source on wide screens or one tap away on phones. Projects export as `.zip`, PDFs to any folder.
 - **Fonts bundled**: Noto Sans, Noto Serif, Noto Sans Bengali, JetBrains Mono.
 - **Reading themes defined**: 8 presets (Liquid Glass Light/Dark, Warm Paper, AMOLED Midnight, Nord, Academic Serif, GitHub Clean, Dracula), contrast-tested against WCAG (body text ≥ 7:1, links and headings ≥ 4.5:1). The reader that uses them arrives in Phase 2.
 
@@ -29,7 +29,7 @@ The debug APK is built by GitHub Actions on every push: open the latest run unde
 | 1 ✅ | Gradle modules, CI, data layer, Liquid Glass design system + customizer, app shell, intent routing |
 | 2 ✅ | Markdown reader: CommonMark + GFM, offline MathJax 3 (incl. `\[…\]` / `\(…\)` LLM delimiters), Highlight.js, Mermaid, TOC, search, export to PDF; Quick Paste with temporary read mode and Save as `.md` |
 | 3 ✅ | Full PDF reader (zoom, thumbnails, page jump, Sepia/Dark/Night/custom color matrices); reader Theme Studio |
-| 4 | LaTeX studio: projects, templates, image import, editor with snippets, and an **on-device pdfTeX engine compiled to WebAssembly**, with the TeX package set **bundled inside the APK** so compiling works offline from first launch. Multi-pass + BibTeX, log parsing with tap-to-jump errors |
+| 4 ✅ | LaTeX studio: projects, templates, image import, editor with snippets, and an **on-device pdfTeX engine compiled to WebAssembly**, with the TeX package set **bundled inside the APK** so compiling works offline from first launch. Multi-pass + BibTeX, log parsing with tap-to-jump errors |
 
 ## Architecture
 
@@ -58,6 +58,22 @@ graph TD
 
 `reader.html` (bundled in `feature/markdown/src/main/assets/reader/`) loads markdown-it, its footnote plugin and highlight.js up front; MathJax (2.2 MB) and Mermaid (2.5 MB) load only when a document actually contains math or a diagram. Kotlin sends one JSON payload (normalized Markdown, the extracted math list, and the theme as CSS variables); the page sends back the table of contents. Theme changes re-style the page without re-rendering it.
 
+### How the on-device LaTeX engine works
+
+There is no server and no fake HTML-to-PDF step: MarkForge runs **pdfTeX 1.40.25 and bibtex8 from TeX Live 2023**, compiled to WebAssembly by the [BusyTeX](https://github.com/busytex/busytex) project, inside a hidden WebView on the phone's CPU.
+
+- **What's bundled** (inside the APK, `assets/tex/`): `busytex.wasm` (30 MB) and BusyTeX's TeX Live data packages: `texlive-basic` (with the prebuilt `pdflatex.fmt`), Ubuntu's `texlive-latex-base`, `-latex-recommended`, `-latex-extra`, `-fonts-recommended` and `-science`. BusyTeX doesn't include PGF/TikZ (Ubuntu ships it in `texlive-pictures`), and Beamer depends on it, so MarkForge adds the official **PGF/TikZ 3.1.10** (the version in TeX Live 2023) as a separate TEXMF tree, built by `tools/texbundle/build_pgf_bundle.py` from the checksummed release.
+- **Build-time download**: the ~214 MB engine is too big for git (GitHub rejects files over 100 MB), so `:feature:latex`'s `fetchTexBundle` task downloads the pinned BusyTeX release files listed in `feature/latex/texbundle.lock.json` and verifies each **SHA-256** before packaging. The APK itself needs no network.
+- **Driver** (`assets/tex/markforge_tex.js`): reuses BusyTeX's module loader and package resolver, so a document only loads the data packages it needs, then runs its own pass loop: `pdflatex` → `bibtex8` (when there are citations) → `pdflatex`, repeating until TeX stops asking for a rerun (max 4), so `\ref`, `\cite`, the table of contents and page numbers resolve. BusyTeX's stock pipeline runs pdflatex only once without a bibliography.
+- **Android host** (`TexEngine`): the WebView loads `https://appassets.androidplatform.net/assets/tex/engine.html` through `WebViewAssetLoader` (WASM served as `application/wasm`); project files are served from the project folder (and nothing outside it); the PDF streams back over the JS bridge into `<main>.pdf`; the full log is written to `<main>.log` and parsed into errors, warnings and bad boxes with file and line (`TexLogParser`, tested against real logs from this engine).
+- **Verified in CI**: `RealCompileSmokeTest` runs the exact shipped assets in headless Chrome and compiles a document using `amsmath`, `graphicx` (PNG), `booktabs`, `enumitem`, `listings`, `hyperref`, TikZ and a BibTeX citation (must produce `%PDF-` with no undefined references), a Beamer deck, and a broken file (must fail with `broken.tex:4:`).
+
+**Limitations, honestly stated**
+- pdfLaTeX only (no XeLaTeX/LuaLaTeX), so system fonts via `fontspec` aren't available.
+- Packages outside the bundled sets (for example `IEEEtran`, `microtype`, `minted`) aren't available offline; drop their `.sty`/`.cls` into the project folder to use them.
+- Fonts that only exist as METAFONT sources can't be generated on the phone; use `\usepackage[T1]{fontenc}` + `\usepackage{lmodern}` (all templates do, and the error list suggests it).
+- The first compile loads TeX Live into memory and takes noticeably longer; large documents (especially TikZ-heavy Beamer decks) can take tens of seconds on a phone. The engine's WebView can use several hundred MB of RAM; if Android stops it, MarkForge says so and restarts it on the next compile.
+
 ### How the glass works
 
 Two blur sources are layered. In-content glass (cards, pills) samples only the mesh gradient behind the content. The floating tab bar samples everything (mesh + scrolling content), so text visibly blurs as it passes beneath it. On API < 31 there is no blur; `GlassTokens` raises the fill opacity to a readable minimum instead.
@@ -76,4 +92,4 @@ CI (`.github/workflows/build.yml`) runs the same per-module gates in dependency 
 
 ## License
 
-App code: MIT. Bundled fonts: SIL Open Font License 1.1 (Noto, JetBrains Mono).
+App code: MIT. Bundled fonts: SIL Open Font License 1.1 (Noto, JetBrains Mono). Reader JS: markdown-it (MIT), highlight.js (BSD-3), MathJax (Apache-2.0), Mermaid (MIT). TeX engine: BusyTeX scripts (MIT); the WebAssembly binary and TeX Live data are covered by their respective TeX Live licenses; PGF/TikZ is under the LPPL/GPL as distributed by its authors.

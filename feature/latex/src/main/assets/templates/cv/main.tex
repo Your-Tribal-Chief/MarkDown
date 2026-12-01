@@ -1,0 +1,36 @@
+\documentclass[10pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=1.6cm]{geometry}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{accent}{RGB}{30,80,160}
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\newcommand{\cvsection}[1]{\vspace{10pt}{\large\bfseries\color{accent}#1}\par\vspace{-4pt}{\color{accent}\rule{\linewidth}{0.6pt}}\par\vspace{4pt}}
+\newcommand{\cventry}[4]{\textbf{#1} \hfill #2\\ \textit{#3}\par #4\par\vspace{6pt}}
+
+\begin{document}
+
+{\Huge\bfseries Your Name}\par\vspace{4pt}
+City, Country \quad\textbullet\quad \href{mailto:you@example.com}{you@example.com} \quad\textbullet\quad \href{https://github.com/you}{github.com/you}
+
+\cvsection{Education}
+\cventry{B.Sc. in Computer Science and Engineering}{2022 -- 2026}{University Name}{CGPA: 3.80/4.00}
+
+\cvsection{Experience}
+\cventry{Software Engineering Intern}{Jun 2025 -- Aug 2025}{Company Name}{%
+\begin{itemize}[leftmargin=*, nosep]
+  \item Built a feature that did something measurable.
+  \item Improved performance of a service by 30\%.
+\end{itemize}}
+
+\cvsection{Projects}
+\cventry{Project Name}{2025}{Kotlin, Jetpack Compose}{One line on what it does and why it matters.}
+
+\cvsection{Skills}
+\textbf{Languages:} Kotlin, Python, C++ \quad \textbf{Tools:} Git, Android Studio, \LaTeX
+
+\end{document}

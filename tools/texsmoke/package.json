@@ -1,0 +1,9 @@
+{
+  "name": "markforge-texsmoke",
+  "private": true,
+  "type": "module",
+  "description": "Real-compile smoke test for MarkForge's on-device LaTeX engine",
+  "dependencies": {
+    "playwright-core": "1.49.1"
+  }
+}

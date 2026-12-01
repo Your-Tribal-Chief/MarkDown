@@ -1,0 +1,490 @@
+package dev.markforge.feature.latex.ui
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.markforge.core.designsystem.component.GlassPillButton
+import dev.markforge.core.designsystem.component.LiquidGlassCard
+import dev.markforge.core.designsystem.component.LiquidGlassSurface
+import dev.markforge.core.designsystem.component.SegmentedChoice
+import dev.markforge.core.designsystem.icon.MarkForgeIcons
+import dev.markforge.core.designsystem.theme.MarkForgeFonts
+import dev.markforge.core.model.CompileError
+import dev.markforge.core.model.LatexFile
+import dev.markforge.core.model.LatexFileKind
+import dev.markforge.core.model.Severity
+import dev.markforge.feature.latex.editor.Snippets
+import dev.markforge.feature.latex.engine.EngineStatus
+import kotlinx.coroutines.delay
+import org.koin.androidx.compose.koinViewModel
+import org.koin.core.parameter.parametersOf
+
+private enum class Pane { SOURCE, PDF }
+
+/**
+ * A LaTeX project: editor with snippet bar, file tree, on-device compile, error list that jumps to
+ * the line, and the compiled PDF next to the source (wide screens) or one tap away (phones).
+ * [pdfPreview] is provided by the app so this module doesn't depend on the PDF feature.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LatexProjectScreen(
+    projectName: String,
+    onBack: () -> Unit,
+    onOpenPdf: (path: String) -> Unit,
+    pdfPreview: @Composable (path: String, version: Long, modifier: Modifier) -> Unit,
+    viewModel: LatexProjectViewModel = koinViewModel(key = "latex:$projectName", parameters = { parametersOf(projectName) }),
+) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val engine by viewModel.engineStatus.collectAsStateWithLifecycle()
+    val progress by viewModel.engineProgress.collectAsStateWithLifecycle()
+    var pane by remember { mutableStateOf(Pane.SOURCE) }
+    var filesOpen by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var diagnosticsOpen by remember { mutableStateOf(false) }
+
+    val exportPdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { it?.let(viewModel::exportPdf) }
+    val exportZip = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { it?.let(viewModel::exportZip) }
+
+    LaunchedEffect(state.message) {
+        if (state.message != null) {
+            delay(4000)
+            viewModel.messageShown()
+        }
+    }
+    // Show the PDF after a successful compile; show the errors after a failed one.
+    LaunchedEffect(state.result) {
+        val r = state.result ?: return@LaunchedEffect
+        if (r.success) pane = Pane.PDF else diagnosticsOpen = true
+    }
+
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        TexEngineHost(viewModel.engine)
+        BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
+            val wide = maxWidth >= 840.dp
+            Column(Modifier.fillMaxSize()) {
+                LiquidGlassSurface(
+                    modifier = Modifier.statusBarsPadding().padding(horizontal = 10.dp, vertical = 6.dp).fillMaxWidth().height(56.dp),
+                    shape = RoundedCornerShape(28.dp),
+                    elevation = 8.dp,
+                    role = null,
+                ) {
+                    Row(Modifier.fillMaxSize().padding(start = 4.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onBack) { Icon(MarkForgeIcons.Back, contentDescription = "Back") }
+                        Column(Modifier.weight(1f)) {
+                            Text(projectName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                (state.openFile ?: "No file open") + if (state.dirty) " (editing)" else "",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                        IconButton(onClick = { filesOpen = true }) { Icon(MarkForgeIcons.FolderOpen, contentDescription = "Project files") }
+                        CompileButton(engine, state.compiling, onCompile = viewModel::compile)
+                        Box {
+                            IconButton(onClick = { menu = true }) { Icon(MarkForgeIcons.More, contentDescription = "More options") }
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                DropdownMenuItem(text = { Text("Open PDF in reader") }, enabled = state.pdfPath != null, onClick = {
+                                    menu = false
+                                    state.pdfPath?.let(onOpenPdf)
+                                })
+                                DropdownMenuItem(text = { Text("Export PDF") }, enabled = state.pdfPath != null, onClick = {
+                                    menu = false
+                                    exportPdf.launch(projectName + ".pdf")
+                                })
+                                DropdownMenuItem(text = { Text("Export project as .zip") }, onClick = {
+                                    menu = false
+                                    exportZip.launch("$projectName.zip")
+                                })
+                                DropdownMenuItem(text = { Text("Show compile log") }, enabled = state.result != null, onClick = {
+                                    menu = false
+                                    diagnosticsOpen = true
+                                })
+                                DropdownMenuItem(text = { Text("Remove build files") }, onClick = {
+                                    menu = false
+                                    viewModel.cleanBuildFiles()
+                                })
+                            }
+                        }
+                    }
+                }
+
+                if (!wide) {
+                    SegmentedChoice(
+                        options = Pane.entries,
+                        selected = pane,
+                        label = { if (it == Pane.SOURCE) "Source" else "PDF" },
+                        onSelect = { pane = it },
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
+                EngineBanner(engine, progress, state.compiling)
+
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    if (wide) {
+                        Row(Modifier.fillMaxSize()) {
+                            SourcePane(state, viewModel, Modifier.weight(1f).fillMaxHeight())
+                            Box(Modifier.width(1.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
+                            PdfPane(state, pdfPreview, Modifier.weight(1f).fillMaxHeight())
+                        }
+                    } else if (pane == Pane.SOURCE) {
+                        SourcePane(state, viewModel, Modifier.fillMaxSize())
+                    } else {
+                        PdfPane(state, pdfPreview, Modifier.fillMaxSize())
+                    }
+                }
+                DiagnosticsBar(state, onOpen = { diagnosticsOpen = true })
+            }
+        }
+        state.message?.let { msg ->
+            LiquidGlassCard(
+                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 72.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            ) { Text(msg, style = MaterialTheme.typography.bodyMedium) }
+        }
+        state.error?.let { err ->
+            LiquidGlassCard(Modifier.align(Alignment.Center).padding(24.dp)) {
+                Text(err, style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(12.dp))
+                GlassPillButton("Go back", onBack)
+            }
+        }
+    }
+
+    if (filesOpen) {
+        ModalBottomSheet(onDismissRequest = { filesOpen = false }) {
+            FilesSheet(state, viewModel, onOpened = { filesOpen = false; pane = Pane.SOURCE })
+        }
+    }
+    if (diagnosticsOpen && state.result != null) {
+        ModalBottomSheet(onDismissRequest = { diagnosticsOpen = false }) {
+            DiagnosticsSheet(state, onJump = {
+                diagnosticsOpen = false
+                pane = Pane.SOURCE
+                viewModel.jumpTo(it)
+            })
+        }
+    }
+}
+
+@Composable
+private fun CompileButton(engine: EngineStatus, compiling: Boolean, onCompile: () -> Unit) {
+    if (compiling) {
+        Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp) }
+    } else {
+        GlassPillButton("Compile", onCompile, prominent = true, enabled = engine is EngineStatus.Ready)
+    }
+}
+
+@Composable
+private fun EngineBanner(engine: EngineStatus, progress: String?, compiling: Boolean) {
+    val text = when {
+        compiling -> progress ?: "Compiling"
+        engine is EngineStatus.Loading -> "Starting the TeX engine. The first start loads TeX Live into memory and can take a while."
+        engine is EngineStatus.Failed -> engine.message
+        else -> null
+    } ?: return
+    Text(
+        text,
+        style = MaterialTheme.typography.bodySmall,
+        color = if (engine is EngineStatus.Failed) Color(0xFFD9534F) else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+    )
+}
+
+@Composable
+private fun SourcePane(state: ProjectUiState, viewModel: LatexProjectViewModel, modifier: Modifier) {
+    Column(modifier) {
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            items(Snippets.all, key = { it.label }) { s ->
+                LiquidGlassSurface(shape = CircleShape, onClick = { viewModel.applySnippet(s) }, onClickLabel = "Insert ${s.label}") {
+                    Text(
+                        s.label,
+                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = MarkForgeFonts.Mono),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
+        }
+        if (state.openFile == null) {
+            Text(
+                "Open a file from the folder button.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(24.dp),
+            )
+        } else {
+            CodeEditor(
+                value = state.editor,
+                onValueChange = viewModel::onEdit,
+                jumpLine = state.jumpLine,
+                onJumpHandled = viewModel::jumpHandled,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PdfPane(state: ProjectUiState, pdfPreview: @Composable (String, Long, Modifier) -> Unit, modifier: Modifier) {
+    val path = state.pdfPath
+    if (path == null) {
+        Box(modifier, contentAlignment = Alignment.Center) {
+            Text(
+                "Compile to see the PDF here.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    } else {
+        pdfPreview(path, state.pdfVersion, modifier)
+    }
+}
+
+@Composable
+private fun DiagnosticsBar(state: ProjectUiState, onOpen: () -> Unit) {
+    val r = state.result ?: return
+    val errors = r.diagnostics.count { it.severity == Severity.ERROR }
+    val warnings = r.diagnostics.size - errors
+    val summary = when {
+        r.success && r.diagnostics.isEmpty() -> "PDF ready in %.1f s".format(r.durationMs / 1000.0)
+        r.success -> "PDF ready, $warnings ${if (warnings == 1) "warning" else "warnings"}"
+        else -> "$errors ${if (errors == 1) "error" else "errors"}. Tap to see where."
+    }
+    LiquidGlassSurface(
+        modifier = Modifier.navigationBarsPadding().padding(horizontal = 10.dp, vertical = 6.dp).fillMaxWidth().height(48.dp),
+        shape = RoundedCornerShape(24.dp),
+        onClick = onOpen,
+        onClickLabel = "Show compile messages",
+    ) {
+        Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(10.dp).clip(CircleShape).background(if (r.success) Color(0xFF2DA44E) else Color(0xFFD9534F)))
+            Spacer(Modifier.width(10.dp))
+            Text(summary, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+@Composable
+private fun DiagnosticsSheet(state: ProjectUiState, onJump: (CompileError) -> Unit) {
+    val r = state.result ?: return
+    var showLog by remember { mutableStateOf(r.diagnostics.isEmpty() && !r.success) }
+    Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+        Row(Modifier.padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (r.success) "Compiled" else "Compile failed", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            TextButton(onClick = { showLog = !showLog }) { Text(if (showLog) "Messages" else "Full log") }
+        }
+        Text(
+            "%d %s, %.1f s".format(r.passes, if (r.passes == 1) "pass" else "passes", r.durationMs / 1000.0),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 24.dp),
+        )
+        if (showLog) {
+            val tail = r.log.takeLast(20_000)
+            LazyColumn(Modifier.heightIn(max = 480.dp).padding(horizontal = 16.dp, vertical = 8.dp)) {
+                item { Text(tail, style = MaterialTheme.typography.bodySmall.copy(fontFamily = MarkForgeFonts.Mono)) }
+            }
+        } else {
+            if (r.diagnostics.isEmpty()) {
+                Text("No errors or warnings.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(24.dp))
+            }
+            LazyColumn(Modifier.heightIn(max = 480.dp)) {
+                items(r.diagnostics) { d -> DiagnosticRow(d, state.project?.mainFile, onJump) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiagnosticRow(d: CompileError, mainFile: String?, onJump: (CompileError) -> Unit) {
+    val color = when (d.severity) {
+        Severity.ERROR -> Color(0xFFD9534F)
+        Severity.WARNING -> Color(0xFFD9822B)
+        Severity.BADBOX -> Color(0xFF8C8C8C)
+    }
+    Row(
+        Modifier.fillMaxWidth().clickable(enabled = d.line != null, onClickLabel = "Go to line ${d.line}") { onJump(d) }
+            .padding(horizontal = 24.dp, vertical = 10.dp),
+    ) {
+        Box(Modifier.padding(top = 6.dp).size(8.dp).clip(CircleShape).background(color))
+        Spacer(Modifier.width(12.dp))
+        Column {
+            if (d.line != null) {
+                Text(
+                    "${d.file ?: mainFile ?: ""}:${d.line}",
+                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = MarkForgeFonts.Mono),
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            Text(d.message, style = MaterialTheme.typography.bodyMedium, fontWeight = if (d.severity == Severity.ERROR) FontWeight.SemiBold else FontWeight.Normal)
+            d.hint?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+    }
+}
+
+@Composable
+private fun FilesSheet(state: ProjectUiState, viewModel: LatexProjectViewModel, onOpened: () -> Unit) {
+    var newFile by remember { mutableStateOf(false) }
+    var newFolder by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf<LatexFile?>(null) }
+    var deleting by remember { mutableStateOf<LatexFile?>(null) }
+    val importImage = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(viewModel::importImage) }
+    val importFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(viewModel::importFile) }
+
+    Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+        Text("Files", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
+        LazyRow(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item { GlassPillButton("New file", { newFile = true }, icon = MarkForgeIcons.Add) }
+            item { GlassPillButton("New folder", { newFolder = true }, icon = MarkForgeIcons.FolderOpen) }
+            item { GlassPillButton("Add image", { importImage.launch(arrayOf("image/png", "image/jpeg", "image/webp", "application/pdf")) }) }
+            item { GlassPillButton("Import file", { importFile.launch(arrayOf("*/*")) }) }
+        }
+        LazyColumn(Modifier.heightIn(max = 520.dp)) {
+            items(state.files, key = { it.relativePath }) { f ->
+                FileRow(
+                    file = f,
+                    isMain = f.relativePath == state.project?.mainFile,
+                    isOpen = f.relativePath == state.openFile,
+                    onClick = {
+                        when {
+                            f.isDirectory -> Unit
+                            f.kind == LatexFileKind.IMAGE || f.kind == LatexFileKind.PDF -> viewModel.insertGraphics(f.relativePath).also { onOpened() }
+                            else -> viewModel.open(f.relativePath).also { onOpened() }
+                        }
+                    },
+                    onSetMain = { viewModel.setMain(f.relativePath) },
+                    onRename = { renaming = f },
+                    onDelete = { deleting = f },
+                )
+            }
+        }
+        Text(
+            "Tap an image to insert \\includegraphics for it. WebP images are converted to PNG, because pdfTeX can't read WebP.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+        )
+    }
+
+    if (newFile) {
+        NameDialog("New file", "chapter.tex", "Name (.tex, .bib, .sty, .cls)", "Create", onDismiss = { newFile = false }) {
+            newFile = false
+            viewModel.createFile(it)
+        }
+    }
+    if (newFolder) {
+        NameDialog("New folder", "sections", "Folder name", "Create", onDismiss = { newFolder = false }) {
+            newFolder = false
+            viewModel.createFolder(it)
+        }
+    }
+    renaming?.let { f ->
+        NameDialog("Rename", f.relativePath.substringAfterLast('/'), "New name", "Rename", onDismiss = { renaming = null }) {
+            renaming = null
+            viewModel.rename(f.relativePath, it)
+        }
+    }
+    deleting?.let { f ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Delete ${f.relativePath.substringAfterLast('/')}?") },
+            text = { Text(if (f.isDirectory) "The folder and everything in it will be deleted." else "This file will be deleted.") },
+            confirmButton = { TextButton(onClick = { viewModel.delete(f.relativePath); deleting = null }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun FileRow(
+    file: LatexFile,
+    isMain: Boolean,
+    isOpen: Boolean,
+    onClick: () -> Unit,
+    onSetMain: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    var menu by remember { mutableStateOf(false) }
+    val depth = file.relativePath.count { it == '/' }
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = (20 + depth * 16).dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(if (file.isDirectory) MarkForgeIcons.FolderOpen else MarkForgeIcons.Document, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(10.dp))
+        Text(
+            file.relativePath.substringAfterLast('/') + if (isMain) "  (main)" else "",
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = if (isOpen) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (isOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Box {
+            IconButton(onClick = { menu = true }) { Icon(MarkForgeIcons.More, contentDescription = "Options for ${file.relativePath}") }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                if (file.kind == LatexFileKind.TEX && !isMain) {
+                    DropdownMenuItem(text = { Text("Set as main file") }, onClick = { menu = false; onSetMain() })
+                }
+                DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; onRename() })
+                DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; onDelete() })
+            }
+        }
+    }
+}

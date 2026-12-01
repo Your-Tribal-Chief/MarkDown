@@ -23,6 +23,10 @@ object StorageStats {
         return freed
     }
 
+    /** Deletes files with any of [extensions] anywhere under [dir]. Returns how many were removed. */
+    fun deleteByExtension(dir: File, extensions: Set<String>): Int =
+        dir.walkTopDown().filter { it.isFile && it.extension.lowercase() in extensions }.count { it.delete() }
+
     fun format(bytes: Long): String = when {
         bytes < 1024 -> "$bytes B"
         bytes < 1024 * 1024 -> "%.1f KB".format(java.util.Locale.ROOT, bytes / 1024.0)

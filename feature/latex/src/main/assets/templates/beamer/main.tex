@@ -1,0 +1,45 @@
+\documentclass{beamer}
+\usetheme{Madrid}
+\usepackage{amsmath}
+\usepackage{tikz}
+
+\title{Presentation Title}
+\subtitle{A subtitle}
+\author{Your Name}
+\institute{Your Institution}
+\date{\today}
+
+\begin{document}
+
+\begin{frame}
+  \titlepage
+\end{frame}
+
+\begin{frame}{Outline}
+  \tableofcontents
+\end{frame}
+
+\section{Motivation}
+\begin{frame}{Why this matters}
+  \begin{itemize}
+    \item<1-> First point
+    \item<2-> Second point appears on click
+  \end{itemize}
+  \begin{block}{Key idea}
+    \[ \nabla \cdot \mathbf{E} = \frac{\rho}{\varepsilon_0} \]
+  \end{block}
+\end{frame}
+
+\section{Method}
+\begin{frame}{A diagram}
+  \centering
+  \begin{tikzpicture}[node distance=2.4cm, every node/.style={draw, rounded corners, minimum width=1.8cm}]
+    \node (in) {Input};
+    \node[right of=in] (model) {Model};
+    \node[right of=model] (out) {Output};
+    \draw[->, thick] (in) -- (model);
+    \draw[->, thick] (model) -- (out);
+  \end{tikzpicture}
+\end{frame}
+
+\end{document}

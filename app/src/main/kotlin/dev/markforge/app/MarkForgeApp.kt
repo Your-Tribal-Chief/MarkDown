@@ -3,6 +3,7 @@ package dev.markforge.app
 import android.app.Application
 import dev.markforge.app.di.appModule
 import dev.markforge.core.data.di.dataModule
+import dev.markforge.feature.latex.di.latexModule
 import dev.markforge.feature.markdown.di.markdownModule
 import dev.markforge.feature.pdf.di.pdfModule
 import dev.markforge.feature.settings.di.settingsModule
@@ -17,7 +18,7 @@ class MarkForgeApp : Application() {
         if (GlobalContext.getOrNull() == null) {
             startKoin {
                 androidContext(this@MarkForgeApp)
-                modules(dataModule, markdownModule, pdfModule, settingsModule, appModule)
+                modules(dataModule, markdownModule, latexModule, pdfModule, settingsModule, appModule)
             }
         }
     }

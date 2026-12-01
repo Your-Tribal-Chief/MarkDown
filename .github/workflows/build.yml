@@ -18,6 +18,8 @@ jobs:
         shell: bash
     env:
       GRADLE: ./gradlew --no-daemon --stacktrace -Dorg.gradle.jvmargs=-Xmx4g
+      # Runs the real on-device-engine compile test (headless Chrome + the shipped WASM assets).
+      MF_TEX_SMOKE: '1'
     steps:
       - uses: actions/checkout@v5
 
@@ -27,6 +29,19 @@ jobs:
           java-version: '17'
 
       - uses: gradle/actions/setup-gradle@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install smoke-test tooling
+        run: npm ci --prefix tools/texsmoke --no-audit --no-fund
+
+      - name: Cache TeX engine bundle
+        uses: actions/cache@v4
+        with:
+          path: .texbundle-cache
+          key: texbundle-${{ hashFiles('feature/latex/texbundle.lock.json') }}
 
       - run: chmod +x gradlew
 
@@ -57,13 +72,17 @@ jobs:
           SIZE=$(du -h "$APK" | cut -f1)
           FONTS=$(unzip -l "$APK" | grep -c 'res/font/' || true)
           READER=$(unzip -l "$APK" | grep -c 'assets/reader/' || true)
+          for f in assets/tex/busytex.wasm assets/tex/texlive-basic.data assets/tex/ubuntu-texlive-latex-extra.data assets/tex/pgf.bundle assets/tex/markforge_tex.js assets/tex/engine.html assets/templates/beamer/main.tex; do
+            unzip -l "$APK" | grep -q "$f" || { echo "::error title=Missing TeX asset::$f is not in the APK"; exit 1; }
+          done
+          TEXMB=$(unzip -l "$APK" | awk '/assets\/tex\//{s+=$1} END{printf "%.0f", s/1048576}')
           for f in assets/reader/mathjax/tex-svg-full.js assets/reader/lib/markdown-it.min.js assets/reader/lib/highlight.min.js assets/reader/lib/mermaid.min.js assets/reader/reader.html; do
             unzip -l "$APK" | grep -q "$f" || { echo "::error title=Missing offline asset::$f is not in the APK"; exit 1; }
           done
           TESTS=$(find . -path '*/build/test-results/*' -name '*.xml' -exec grep -ho 'tests="[0-9]*"' {} + | grep -o '[0-9]*' | paste -sd+ | bc)
           FAILS=$(find . -path '*/build/test-results/*' -name '*.xml' -exec grep -ho 'failures="[0-9]*"' {} + | grep -o '[0-9]*' | paste -sd+ | bc)
-          echo "::notice title=APK verified::$(basename "$APK") size=$SIZE bundled_fonts=$FONTS reader_assets=$READER unit_tests=$TESTS failures=$FAILS"
-          { echo "### MarkForge debug APK"; echo "- File: $(basename "$APK")"; echo "- Size: $SIZE"; echo "- Bundled fonts: $FONTS"; echo "- Offline reader assets: $READER (MathJax, markdown-it, highlight.js, Mermaid verified)"; echo "- Unit tests run: $TESTS, failures: $FAILS"; } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=APK verified::$(basename "$APK") size=$SIZE bundled_fonts=$FONTS reader_assets=$READER tex_engine_mb=$TEXMB unit_tests=$TESTS failures=$FAILS"
+          { echo "### MarkForge debug APK"; echo "- File: $(basename "$APK")"; echo "- Size: $SIZE"; echo "- Bundled fonts: $FONTS"; echo "- Offline reader assets: $READER (MathJax, markdown-it, highlight.js, Mermaid verified)"; echo "- Offline TeX engine: ${TEXMB} MB uncompressed (pdfTeX WASM, TeX Live data, PGF/TikZ)"; echo "- Unit tests run: $TESTS, failures: $FAILS"; } >> "$GITHUB_STEP_SUMMARY"
           cp "$APK" MarkForge-debug.apk
 
       - uses: actions/upload-artifact@v4

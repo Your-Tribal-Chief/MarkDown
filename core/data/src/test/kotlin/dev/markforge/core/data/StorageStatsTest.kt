@@ -28,6 +28,16 @@ class StorageStatsTest {
         assertEquals(0, StorageStats.sizeOf(File(tmp.root, "missing")))
     }
 
+    @Test fun deleteByExtensionIsRecursive() {
+        val root = tmp.newFolder("projects")
+        File(root, "a/sub").mkdirs()
+        File(root, "a/main.tex").writeText("x")
+        File(root, "a/main.aux").writeText("x")
+        File(root, "a/sub/ch.log").writeText("x")
+        assertEquals(2, StorageStats.deleteByExtension(root, setOf("aux", "log")))
+        assertTrue(File(root, "a/main.tex").exists())
+    }
+
     @Test fun humanReadable() {
         assertEquals("512 B", StorageStats.format(512))
         assertEquals("1.5 KB", StorageStats.format(1536))

@@ -283,6 +283,49 @@ private fun sharePdf(context: android.content.Context, uri: String, title: Strin
     }
 }
 
+/* ---------------------------- embeddable view ---------------------------- */
+
+/**
+ * A chrome-free, zoomable PDF view for embedding (e.g. next to the LaTeX editor). Pass a new
+ * [reloadKey] to reopen the file after it changed; the reading position is kept.
+ */
+@Composable
+fun PdfDocumentView(
+    uri: String,
+    reloadKey: Any?,
+    modifier: Modifier = Modifier,
+    settings: dev.markforge.core.data.repo.SettingsRepository = org.koin.compose.koinInject(),
+) {
+    val context = LocalContext.current
+    val config by settings.pdfReading.collectAsStateWithLifecycle(PdfReadingConfig())
+    val matrix = remember(config) { PdfColorMatrices.forConfig(config) }
+    val filter = remember(config) { pdfColorFilter(config) }
+    val pageBase = Color(PdfColorMatrices.apply(matrix, 0xFFFFFFFFL))
+    var session by remember(uri, reloadKey) { mutableStateOf<PdfDocumentSession?>(null) }
+    var error by remember(uri, reloadKey) { mutableStateOf<String?>(null) }
+    var page by remember(uri) { mutableIntStateOf(0) }
+    LaunchedEffect(uri, reloadKey) {
+        runCatching { PdfDocumentSession.open(context, Uri.parse(uri)) }
+            .onSuccess { session = it }
+            .onFailure { error = it.message ?: "Couldn't open the PDF." }
+    }
+    androidx.compose.runtime.DisposableEffect(session) {
+        val s = session
+        onDispose { s?.close() }
+    }
+    Box(modifier.background(Color(0xFF3A3D45))) {
+        val s = session
+        when {
+            s != null && s.pageCount > 0 -> VerticalPages(
+                s, filter, pageBase, page.coerceAtMost(s.pageCount - 1), null, onJumpHandled = {}, onPage = { page = it }, onTap = {},
+                insetTop = 8.dp, insetBottom = 24.dp,
+            )
+            error != null -> Text(error!!, color = Color.White, modifier = Modifier.align(Alignment.Center).padding(24.dp))
+            else -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
+        }
+    }
+}
+
 /* ---------------------------- vertical, zoomable ---------------------------- */
 
 @Composable
@@ -295,6 +338,8 @@ private fun VerticalPages(
     onJumpHandled: () -> Unit,
     onPage: (Int) -> Unit,
     onTap: () -> Unit,
+    insetTop: Dp? = null,
+    insetBottom: Dp? = null,
 ) {
     val list = rememberLazyListState(initialFirstVisibleItemIndex = current.coerceIn(0, session.pageCount - 1))
     val hScroll = rememberScrollState()
@@ -303,8 +348,8 @@ private fun VerticalPages(
     var pinchFocus by remember { mutableStateOf(Offset.Zero) }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 70.dp
-    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 90.dp
+    val top = insetTop ?: (WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 70.dp)
+    val bottom = insetBottom ?: (WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 90.dp)
 
     val visiblePage by remember {
         derivedStateOf {

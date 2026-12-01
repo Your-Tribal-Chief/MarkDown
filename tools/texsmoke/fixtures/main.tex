@@ -1,0 +1,33 @@
+\documentclass[11pt]{article}
+\usepackage[margin=2cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{tikz}
+\usepackage{hyperref}
+\title{MarkForge Smoke Test}
+\author{On-device pdf\TeX}
+\begin{document}
+\maketitle
+\tableofcontents
+\section{Math}\label{sec:math}
+Euler: \begin{equation} e^{i\pi} + 1 = 0 \label{eq:euler} \end{equation}
+\begin{align} a &= b + c \\ \sum_{k=1}^{n} k &= \frac{n(n+1)}{2} \end{align}
+See Equation~\eqref{eq:euler} in Section~\ref{sec:math} and Figure~\ref{fig:g}. As shown by \cite{knuth}.
+\section{Lists and tables}
+\begin{enumerate}[label=(\alph*)] \item first \item second \end{enumerate}
+\begin{tabular}{lr}\toprule Item & Value \\ \midrule $\alpha$ & 1.5 \\ \bottomrule\end{tabular}
+\begin{lstlisting}[language=Python]
+print("$5 is not math")
+\end{lstlisting}
+\section{Pictures}
+\begin{figure}[h]\centering\includegraphics[width=3cm]{images/gradient.png}\caption{Gradient}\label{fig:g}\end{figure}
+\begin{tikzpicture}\draw[->,thick,blue] (0,0) -- (2,1); \fill[red] (1,0) circle (3pt);\end{tikzpicture}
+\bibliographystyle{plain}
+\bibliography{refs}
+\end{document}

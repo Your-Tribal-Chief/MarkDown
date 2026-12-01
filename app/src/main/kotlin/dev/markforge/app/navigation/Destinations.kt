@@ -35,6 +35,8 @@ object Routes {
     const val PASTE_PREVIEW = "paste/read"
     const val PDF_READER_PATTERN = "pdfview?uri={uri}"
     const val THEME_STUDIO = "settings/themes"
+    const val LATEX_PROJECT_PATTERN = "latexproject?name={name}"
+    const val ARG_NAME = "name"
     const val ARG_TYPE = "type"
     const val ARG_URI = "uri"
 
@@ -45,6 +47,8 @@ object Routes {
     fun reader(uri: String): String = "reader?uri=" + enc(uri)
 
     fun pdf(uri: String): String = "pdfview?uri=" + enc(uri)
+
+    fun latexProject(name: String): String = "latexproject?name=" + enc(name)
 
     /** Markdown and text open in the reader, PDFs in the PDF reader, LaTeX/BibTeX source in the source viewer. */
     fun forDocument(uri: String, type: DocumentType): String = when (type) {

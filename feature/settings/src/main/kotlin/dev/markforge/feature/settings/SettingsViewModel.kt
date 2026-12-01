@@ -24,7 +24,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-data class StorageInfo(val notes: Int, val notesBytes: Long, val cacheBytes: Long)
+data class StorageInfo(val notes: Int, val notesBytes: Long, val cacheBytes: Long, val latexProjects: Int = 0, val latexBytes: Long = 0)
 
 /**
  * Slider drags update [config] instantly (live preview); the value is written to DataStore
@@ -36,6 +36,7 @@ class SettingsViewModel(
     private val themes: CustomThemeRepository,
     private val library: LibraryRepository,
     private val cacheDir: File,
+    private val latexRoot: File,
 ) : ViewModel() {
     private val draft = MutableStateFlow<GlassStyleConfig?>(null)
 
@@ -86,13 +87,32 @@ class SettingsViewModel(
         }
     }
 
+    /** Removes .aux/.log/.toc… from every LaTeX project (they are recreated on the next compile). */
+    fun cleanLatexBuildFiles() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { StorageStats.deleteByExtension(latexRoot, LATEX_BUILD_EXTENSIONS) }
+            refreshStorage()
+        }
+    }
+
+    fun refresh() {
+        viewModelScope.launch { refreshStorage() }
+    }
+
     private suspend fun refreshStorage() {
         _storage.value = withContext(Dispatchers.IO) {
-            StorageInfo(StorageStats.countFiles(library.root), StorageStats.sizeOf(library.root), StorageStats.sizeOf(cacheDir))
+            StorageInfo(
+                notes = StorageStats.countFiles(library.root),
+                notesBytes = StorageStats.sizeOf(library.root),
+                cacheBytes = StorageStats.sizeOf(cacheDir),
+                latexProjects = latexRoot.listFiles { f -> f.isDirectory }?.size ?: 0,
+                latexBytes = StorageStats.sizeOf(latexRoot),
+            )
         }
     }
 
     companion object {
         const val PERSIST_DELAY_MS = 150L
+        val LATEX_BUILD_EXTENSIONS = setOf("aux", "log", "toc", "out", "bbl", "blg", "nav", "snm", "lof", "lot", "fls", "synctex", "vrb", "xdv")
     }
 }

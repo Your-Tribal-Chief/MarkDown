@@ -50,6 +50,7 @@ fun SettingsScreen(
     val pdf by viewModel.pdf.collectAsStateWithLifecycle()
     val themeName by viewModel.readerThemeName.collectAsStateWithLifecycle()
     val storage by viewModel.storage.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(Unit) { viewModel.refresh() }
     // Glass on this screen follows the sliders immediately; the rest of the app follows once saved.
     CompositionLocalProvider(LocalGlassConfig provides config) {
         SettingsContent(
@@ -84,6 +85,25 @@ fun SettingsScreen(
                         Text("Text color", style = MaterialTheme.typography.titleSmall)
                         Spacer(Modifier.height(8.dp))
                         TintSwatchRow(PDF_TEXTS, pdf.customText, { viewModel.setPdfColors(text = it) })
+                    }
+                }
+                Section("LaTeX engine") {
+                    Text("pdfTeX 1.40.25 and BibTeX from TeX Live 2023", style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Compiled to WebAssembly (BusyTeX) and bundled inside the app with the TeX Live base, " +
+                            "recommended, extra, science and font packages, plus PGF/TikZ 3.1.10. It runs on this phone\u2019s CPU " +
+                            "and never uses the internet. Packages that aren\u2019t bundled can be added per project: import the " +
+                            ".sty or .cls file into the project folder.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    val s = storage
+                    if (s != null) {
+                        Spacer(Modifier.height(10.dp))
+                        StorageRow("Projects", "${s.latexProjects} (${StorageStats.format(s.latexBytes)})")
+                        Spacer(Modifier.height(8.dp))
+                        GlassPillButton("Remove build files", viewModel::cleanLatexBuildFiles, enabled = s.latexProjects > 0)
                     }
                 }
                 Section("Storage") {
@@ -252,5 +272,5 @@ private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) 
 }
 
 object BuildInfo {
-    const val VERSION_LABEL = "0.3 (phase 3)"
+    const val VERSION_LABEL = "0.4 (phase 4)"
 }

@@ -38,6 +38,8 @@ data class CompileError(
     val severity: Severity,
     val file: String? = null,
     val line: Int? = null,
+    /** A plain-language suggestion for fixing it, when we recognise the problem. */
+    val hint: String? = null,
 )
 
 data class CompileResult(

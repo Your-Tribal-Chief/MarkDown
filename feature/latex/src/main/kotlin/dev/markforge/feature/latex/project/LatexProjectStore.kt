@@ -1,0 +1,197 @@
+package dev.markforge.feature.latex.project
+
+import dev.markforge.core.data.util.PathSanitizer
+import dev.markforge.core.model.LatexFile
+import dev.markforge.core.model.LatexFileKind
+import dev.markforge.core.model.LatexProject
+import java.io.File
+import java.io.IOException
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+/**
+ * LaTeX projects on disk: each project is a folder in filesDir/latex_projects/<name>/.
+ * Every path coming from the UI is resolved inside the project root, so "../" can't escape.
+ */
+class LatexProjectStore(val root: File) {
+
+    companion object {
+        val EDITABLE_EXTENSIONS = setOf("tex", "bib", "sty", "cls", "bst", "txt", "def", "cfg")
+        val IMPORTABLE_IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "pdf", "webp")
+        /** Files TeX regenerates on every build. */
+        val BUILD_EXTENSIONS = setOf("aux", "log", "toc", "out", "bbl", "blg", "nav", "snm", "lof", "lot", "fls", "fdb_latexmk", "synctex", "vrb", "xdv")
+        private const val MAIN_MARKER = ".markforge-main"
+    }
+
+    fun list(): List<LatexProject> =
+        root.listFiles { f -> f.isDirectory && !f.name.startsWith(".") }
+            ?.sortedByDescending { lastTouched(it) }
+            ?.map { LatexProject(it.name, it.absolutePath, mainFile(it), it.lastModified()) }
+            .orEmpty()
+
+    fun get(name: String): LatexProject? = projectDir(name)?.takeIf { it.isDirectory }?.let {
+        LatexProject(it.name, it.absolutePath, mainFile(it), it.lastModified())
+    }
+
+    fun projectDir(name: String): File? = PathSanitizer.resolveInside(root, PathSanitizer.sanitizeFileName(name))?.takeIf { it != root.canonicalFile }
+
+    /** Creates a project from template files (relative path -> bytes) and returns it. */
+    fun create(name: String, files: Map<String, ByteArray>): LatexProject {
+        root.mkdirs()
+        val dir = PathSanitizer.uniqueFile(root, PathSanitizer.sanitizeFileName(name, "Untitled project"))
+        if (!dir.mkdirs()) throw IOException("Couldn't create the project folder.")
+        File(dir, "images").mkdirs()
+        files.forEach { (rel, bytes) ->
+            val target = PathSanitizer.resolveInside(dir, rel) ?: throw IOException("Bad template path: $rel")
+            target.parentFile?.mkdirs()
+            target.writeBytes(bytes)
+        }
+        return get(dir.name)!!
+    }
+
+    fun rename(project: LatexProject, newName: String): LatexProject {
+        val from = File(project.rootPath)
+        val clean = PathSanitizer.sanitizeFileName(newName, project.name)
+        if (clean == from.name) return project
+        val to = PathSanitizer.uniqueFile(root, clean)
+        if (!from.renameTo(to)) throw IOException("Couldn't rename the project.")
+        return get(to.name)!!
+    }
+
+    fun delete(project: LatexProject): Boolean = dirOf(project).deleteRecursively()
+
+    /** All files and folders, folders first, as paths relative to the project root. */
+    fun tree(project: LatexProject): List<LatexFile> {
+        val base = dirOf(project)
+        return base.walkTopDown()
+            .onEnter { it == base || !it.name.startsWith(".") }
+            .filter { it != base && !it.name.startsWith(".") }
+            .map { f ->
+                val rel = f.relativeTo(base).invariantSeparatorsPath
+                LatexFile(rel, if (f.isDirectory) LatexFileKind.OTHER else LatexFileKind.of(f.name), if (f.isFile) f.length() else 0L, f.isDirectory)
+            }
+            .sortedWith(compareBy<LatexFile>({ it.relativePath.substringBeforeLast('/', "") }, { !it.isDirectory }, { it.relativePath.lowercase() }))
+            .toList()
+    }
+
+    fun file(project: LatexProject, rel: String): File =
+        PathSanitizer.resolveInside(dirOf(project), rel) ?: throw IOException("That path is outside the project.")
+
+    fun createFile(project: LatexProject, rel: String, content: String = ""): String {
+        val cleanRel = cleanRelative(rel)
+        val ext = cleanRel.substringAfterLast('.', "").lowercase()
+        require(ext in EDITABLE_EXTENSIONS) { "Use one of: ${EDITABLE_EXTENSIONS.sorted().joinToString { ".$it" }}" }
+        val target = file(project, cleanRel)
+        if (target.exists()) throw IOException("${target.name} already exists.")
+        target.parentFile?.mkdirs()
+        target.writeText(content)
+        return cleanRel
+    }
+
+    fun createFolder(project: LatexProject, rel: String): String {
+        val cleanRel = cleanRelative(rel)
+        file(project, cleanRel).mkdirs()
+        return cleanRel
+    }
+
+    fun renameFile(project: LatexProject, from: String, toName: String): String {
+        val src = file(project, from)
+        val newName = PathSanitizer.sanitizeFileName(toName)
+        val dst = File(src.parentFile, newName)
+        if (PathSanitizer.resolveInside(dirOf(project), dst.relativeTo(dirOf(project)).path) == null) throw IOException("Bad name.")
+        if (dst.exists()) throw IOException("$newName already exists.")
+        if (!src.renameTo(dst)) throw IOException("Couldn't rename ${src.name}.")
+        if (readMainMarker(project) == from) setMainFile(project, dst.relativeTo(dirOf(project)).invariantSeparatorsPath)
+        return dst.relativeTo(dirOf(project)).invariantSeparatorsPath
+    }
+
+    fun deleteFile(project: LatexProject, rel: String): Boolean {
+        val f = file(project, rel)
+        if (f == dirOf(project).canonicalFile) return false
+        return f.deleteRecursively()
+    }
+
+    fun read(project: LatexProject, rel: String): String = file(project, rel).readText()
+
+    /** Atomic save: write a sibling temp file, then rename over the original. */
+    fun write(project: LatexProject, rel: String, text: String) {
+        val target = file(project, rel)
+        target.parentFile?.mkdirs()
+        val tmp = File(target.parentFile, ".${target.name}.saving")
+        tmp.writeText(text)
+        if (!tmp.renameTo(target)) {
+            target.writeText(text)
+            tmp.delete()
+        }
+    }
+
+    /** Copies an imported file into [folder] (e.g. "images"), never overwriting; returns its relative path. */
+    fun importFile(project: LatexProject, folder: String, fileName: String, bytes: ByteArray): String {
+        val dir = file(project, folder.trim('/').ifEmpty { "." }).apply { mkdirs() }
+        val target = PathSanitizer.uniqueFile(dir, PathSanitizer.sanitizeFileName(fileName, "file"))
+        target.writeBytes(bytes)
+        return target.relativeTo(dirOf(project)).invariantSeparatorsPath
+    }
+
+    fun setMainFile(project: LatexProject, rel: String) {
+        File(dirOf(project), MAIN_MARKER).writeText(rel)
+    }
+
+    /** main.tex, unless the user picked another; else the first .tex with \documentclass. */
+    fun mainFile(dir: File): String {
+        File(dir, MAIN_MARKER).takeIf { it.isFile }?.readText()?.trim()?.let { chosen ->
+            if (PathSanitizer.resolveInside(dir, chosen)?.isFile == true) return chosen
+        }
+        if (File(dir, "main.tex").isFile) return "main.tex"
+        val texFiles = dir.walkTopDown().filter { it.isFile && it.extension.lowercase() == "tex" }.sortedBy { it.path }.toList()
+        return texFiles.firstOrNull { runCatching { it.readText().contains("\\documentclass") }.getOrDefault(false) }
+            ?.relativeTo(dir)?.invariantSeparatorsPath
+            ?: texFiles.firstOrNull()?.relativeTo(dir)?.invariantSeparatorsPath
+            ?: "main.tex"
+    }
+
+    fun outputPdf(project: LatexProject): File = File(dirOf(project), project.mainFile.substringBeforeLast('.') + ".pdf")
+
+    /** Removes TeX's intermediate files. Returns how many were deleted. */
+    fun cleanBuildFiles(project: LatexProject): Int =
+        dirOf(project).walkTopDown().filter { it.isFile && it.extension.lowercase() in BUILD_EXTENSIONS }.count { it.delete() }
+
+    /** Zips the project (without build files) into [out]. */
+    fun exportZip(project: LatexProject, out: java.io.OutputStream) {
+        val base = dirOf(project)
+        ZipOutputStream(out).use { zip ->
+            base.walkTopDown().filter { it.isFile && !it.name.startsWith(".") && it.extension.lowercase() !in BUILD_EXTENSIONS }.forEach { f ->
+                zip.putNextEntry(ZipEntry(project.name + "/" + f.relativeTo(base).invariantSeparatorsPath))
+                f.inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+            }
+        }
+    }
+
+    private fun readMainMarker(project: LatexProject): String? = File(dirOf(project), MAIN_MARKER).takeIf { it.isFile }?.readText()?.trim()
+
+    private fun dirOf(project: LatexProject) = File(project.rootPath).canonicalFile
+
+    private fun lastTouched(dir: File): Long = dir.walkTopDown().maxOfOrNull { it.lastModified() } ?: dir.lastModified()
+
+    private fun cleanRelative(rel: String): String {
+        val parts = rel.replace('\\', '/').split('/').filter { it.isNotBlank() && it != "." }
+        require(parts.isNotEmpty() && parts.none { it == ".." }) { "Enter a file name." }
+        return parts.joinToString("/") { PathSanitizer.sanitizeFileName(it) }
+    }
+}
+
+/** \includegraphics path for [imageRel] as seen from the main file's folder. */
+object GraphicsPath {
+    fun relativeTo(mainFile: String, imageRel: String): String {
+        val mainDir = mainFile.substringBeforeLast('/', "").split('/').filter { it.isNotEmpty() }
+        val img = imageRel.split('/').filter { it.isNotEmpty() }
+        var common = 0
+        while (common < mainDir.size && common < img.size - 1 && mainDir[common] == img[common]) common++
+        val ups = List(mainDir.size - common) { ".." }
+        return (ups + img.drop(common)).joinToString("/")
+    }
+
+    fun includeCommand(mainFile: String, imageRel: String): String =
+        "\\includegraphics[width=0.8\\linewidth]{${relativeTo(mainFile, imageRel)}}"
+}

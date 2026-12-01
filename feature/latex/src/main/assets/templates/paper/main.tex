@@ -1,0 +1,51 @@
+\documentclass[10pt,twocolumn]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=1.8cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,allcolors=blue!50!black]{hyperref}
+
+\title{\textbf{A Short Paper Title}}
+\author{First Author \and Second Author\\ \small Department, University}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+One paragraph summarising the problem, the method and the main result.
+\end{abstract}
+
+\section{Introduction}\label{sec:intro}
+Prior work \cite{lamport1994} motivates this study. Section~\ref{sec:method} describes the method.
+
+\section{Method}\label{sec:method}
+We minimise the loss
+\begin{equation}
+  \mathcal{L}(\theta) = \frac{1}{N}\sum_{i=1}^{N} \bigl(y_i - f_\theta(x_i)\bigr)^2 . \label{eq:loss}
+\end{equation}
+
+\section{Results}
+Table~\ref{tab:results} compares the methods using Equation~\eqref{eq:loss}.
+\begin{table}[h]
+  \centering
+  \begin{tabular}{lcc}
+    \toprule
+    Method & Accuracy & Time (s) \\
+    \midrule
+    Baseline & 0.81 & 12 \\
+    Ours     & \textbf{0.89} & 9 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Main results.}\label{tab:results}
+\end{table}
+
+\section{Conclusion}
+Summarise the findings and future work.
+
+\bibliographystyle{plain}
+\bibliography{refs}
+\end{document}

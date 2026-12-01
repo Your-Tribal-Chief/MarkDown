@@ -22,3 +22,4 @@ secrets.properties
 .idea/
 *.iml
 .DS_Store
+.texbundle-cache/

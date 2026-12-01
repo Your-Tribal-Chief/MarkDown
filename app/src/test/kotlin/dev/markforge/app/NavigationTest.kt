@@ -50,7 +50,7 @@ class NavigationTest {
     }
 
     @Test fun fullScreenRoutesNeverMatchATab() {
-        listOf(Routes.PDF_READER_PATTERN, Routes.pdf("content://x/1"), Routes.THEME_STUDIO).forEach {
+        listOf(Routes.PDF_READER_PATTERN, Routes.pdf("content://x/1"), Routes.THEME_STUDIO, Routes.LATEX_PROJECT_PATTERN, Routes.latexProject("My Thesis")).forEach {
             assertNull(it, TopLevelDestination.fromRoute(it))
             assertFalse(Routes.showsTabBar(it))
         }

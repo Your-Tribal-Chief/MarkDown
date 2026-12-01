@@ -1,0 +1,63 @@
+package dev.markforge.feature.latex.ui
+
+import android.content.Context
+import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dev.markforge.core.model.LatexProject
+import dev.markforge.feature.latex.project.LatexProjectStore
+import dev.markforge.feature.latex.project.LatexTemplate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class LatexHomeViewModel(
+    private val store: LatexProjectStore,
+    private val appContext: Context,
+) : ViewModel() {
+    private val _projects = MutableStateFlow<List<LatexProject>?>(null)
+    val projects: StateFlow<List<LatexProject>?> = _projects.asStateFlow()
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message.asStateFlow()
+
+    fun refresh() {
+        viewModelScope.launch { _projects.value = withContext(Dispatchers.IO) { store.list() } }
+    }
+
+    fun create(name: String, template: LatexTemplate, onCreated: (String) -> Unit) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val files = template.assetPaths().associate { (rel, asset) -> rel to appContext.assets.open(asset).use { it.readBytes() } }
+                    store.create(name, files)
+                }
+            }.onSuccess {
+                refresh()
+                onCreated(it.name)
+            }.onFailure { _message.value = it.message ?: "Couldn't create the project." }
+        }
+    }
+
+    fun rename(project: LatexProject, name: String) = io { store.rename(project, name) }
+
+    fun delete(project: LatexProject) = io { store.delete(project) }
+
+    fun exportZip(project: LatexProject, target: Uri) = io {
+        appContext.contentResolver.openOutputStream(target)?.use { store.exportZip(project, it) }
+        _message.value = "Exported ${project.name}.zip"
+    }
+
+    fun messageShown() {
+        _message.value = null
+    }
+
+    private fun io(block: suspend () -> Unit) {
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { block() } }.onFailure { _message.value = it.message }
+            refresh()
+        }
+    }
+}
