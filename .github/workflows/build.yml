@@ -9,6 +9,9 @@ concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -99,6 +102,19 @@ jobs:
           name: MarkForge-debug-apk
           path: MarkForge-debug.apk
           if-no-files-found: error
+
+      - name: Publish APK as the "latest" release (main only)
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | cut -d'"' -f2)
+          NOTES="MarkForge $VERSION debug build from commit ${GITHUB_SHA::7} (CI run #${GITHUB_RUN_NUMBER}).
+          Install: download MarkForge-debug.apk on your phone, open it, and allow installs from this source when Android asks.
+          This is a debug-signed build; uninstall it before installing a build signed with a different key."
+          gh release delete latest --yes --cleanup-tag 2>/dev/null || true
+          gh release create latest MarkForge-debug.apk --target "$GITHUB_SHA" --prerelease \
+            --title "MarkForge $VERSION (latest build)" --notes "$NOTES"
 
       - name: Report failure details
         if: failure()
