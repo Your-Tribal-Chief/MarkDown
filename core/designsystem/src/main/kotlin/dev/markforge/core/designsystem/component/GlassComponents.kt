@@ -171,11 +171,8 @@ fun GlassPillButton(
             onClick = if (enabled) onClick else null,
             elevation = if (enabled) 6.dp else 0.dp,
         ) {
-            Box(
-                Modifier
-                    .clip(CircleShape)
-                    .background(Brush.verticalGradient(listOf(top, bottom))),
-            ) { label(Color.White) }
+            Box(Modifier.matchParentSize().clip(CircleShape).background(Brush.verticalGradient(listOf(top, bottom))))
+            Box(Modifier.align(Alignment.Center)) { label(Color.White) }
         }
     } else {
         LiquidGlassSurface(

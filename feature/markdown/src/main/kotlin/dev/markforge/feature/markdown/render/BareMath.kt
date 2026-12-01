@@ -39,7 +39,7 @@ internal object BareMath {
     private data class Tok(val start: Int, val end: Int, val type: T, val trigger: Boolean)
 
     fun wrap(text: String, out: StringBuilder, math: MutableList<MathSegment>) {
-        if (text.indexOf('\\') < 0 && text.indexOf("^{") < 0 && text.indexOf("_{") < 0) {
+        if (text.indexOf('\\') < 0 && text.indexOf('^') < 0 && text.indexOf('_') < 0) {
             out.append(text)
             return
         }
@@ -62,6 +62,7 @@ internal object BareMath {
         for (r in spans) {
             val s = toks[r.first].start
             val e = toks[r.last].end
+            if (looksLikeFileName(text, s, e)) continue
             out.append(text, pos, s)
             out.append(MathNormalizer.placeholder(math.size))
             math.add(MathSegment(text.substring(s, e), false))
@@ -80,7 +81,7 @@ internal object BareMath {
             val ta = toks[a]
             val tb = toks[b]
             when {
-                ta.type == T.SPACE || ta.type == T.PUNCT || ta.type == T.CLOSE -> { a++; changed = true }
+                ta.type == T.SPACE || ta.type == T.PUNCT || ta.type == T.CLOSE || (ta.type == T.OP && text[ta.start] in "/=<>&~" && !ta.trigger) -> { a++; changed = true }
                 tb.type == T.SPACE || tb.type == T.PUNCT || tb.type == T.OPEN || (tb.type == T.OP && text[tb.start] != '\'' && text[tb.start] != '!') -> { b--; changed = true }
                 ta.type == T.OPEN && !closes(toks, a, b) -> { a++; changed = true }
                 tb.type == T.CLOSE && !opens(toks, a, b) -> { b--; changed = true }
@@ -193,7 +194,12 @@ internal object BareMath {
                 }
                 (c == '^' || c == '_') && i + 1 < n && (s[i + 1] == '{' || s[i + 1].isLetterOrDigit() && s[i + 1].code < 128) && i > 0 &&
                     (s[i - 1].isLetterOrDigit() && s[i - 1].code < 128 || s[i - 1] in ")}]'") -> {
-                    out += Tok(i, i + 1, T.OP, s[i + 1] == '{')
+                    // x_{…} / x^{…} always look like math. A single-character script (C_n, K_4, n^2)
+                    // only counts after a standalone letter, digit or bracket, so snake_case words don't.
+                    val singleChar = s[i + 1] != '{' && (i + 2 >= n || !(s[i + 2].isLetterOrDigit() && s[i + 2].code < 128))
+                    val prev = out.lastOrNull()?.type
+                    val trigger = s[i + 1] == '{' || (singleChar && prev in setOf(T.LETTER, T.DIGITS, T.CLOSE, T.GROUP, T.CMD))
+                    out += Tok(i, i + 1, T.OP, trigger)
                     i++
                 }
                 c.isAsciiLetter() -> {
@@ -216,13 +222,25 @@ internal object BareMath {
                 }
                 c == '|' && !tableLine[i] -> { out += Tok(i, i + 1, T.OP, false); i++ }
                 c in "+-=<>/'!~&" -> { out += Tok(i, i + 1, T.OP, false); i++ }
-                c in ",.;:" -> { out += Tok(i, i + 1, T.PUNCT, false); i++ }
+                // A semicolon separates formulas in prose ("k=2 \\to C_n; k=3 \\to Q_3").
+                c == ';' -> { out += Tok(i, i + 1, T.STOP, false); i++ }
+                c in ",.:" -> { out += Tok(i, i + 1, T.PUNCT, false); i++ }
                 c == '(' || c == '[' -> { out += Tok(i, i + 1, T.OPEN, false); i++ }
                 c == ')' || c == ']' -> { out += Tok(i, i + 1, T.CLOSE, false); i++ }
                 else -> { out += Tok(i, i + 1, T.STOP, false); i++ }
             }
         }
         return out
+    }
+
+    private val doubleScript = Regex("[_^][A-Za-z0-9][_^]")
+
+    /** "421_X_Y.pdf" or "my_v2.md": names, not math (and x_a_b would be a MathJax error anyway). */
+    private fun looksLikeFileName(text: String, start: Int, end: Int): Boolean {
+        val span = text.substring(start, end)
+        if (doubleScript.containsMatchIn(span)) return true
+        val after = text.substring(end, minOf(text.length, end + 6))
+        return Regex("^\\.[A-Za-z]{2,5}\\b").containsMatchIn(after) && !span.contains('\\')
     }
 
     private fun matchingBrace(s: String, open: Int): Int {

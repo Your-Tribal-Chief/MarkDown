@@ -66,4 +66,39 @@ class BareMathTest {
         val ok = "text\n\n| a |\n|---|\n| 1 |"
         assertEquals(ok, n(ok))
     }
+
+    @Test fun semicolonsSeparateFormulasAndSingleCharScriptsCount() {
+        assertEquals(
+            "(⟦k=2 \\rightarrow C_n⟧; ⟦k=3 \\rightarrow⟧ Petersen graph, Tetrahedron/⟦K_4, Q_3⟧)",
+            n("(k=2 \\rightarrow C_n; k=3 \\rightarrow Petersen graph, Tetrahedron/K_4, Q_3)"),
+        )
+        assertEquals("Assignment 3-এর ⟦P_n⟧-এর সংখ্যা", n("Assignment 3-এর P_n-এর সংখ্যা"))
+        // snake_case and file names are not math
+        val plain = "Open my_file_v2.pdf and 2005006_CSE-421 now."
+        assertEquals(plain, n(plain))
+    }
+
+    @Test fun userDocumentConstructs() {
+        assertEquals("Hall (⟦\\vert{}N(S)\\vert{} \\ge \\vert{}S\\vert{}⟧)", n("Hall (\\vert{}N(S)\\vert{} \\ge \\vert{}S\\vert{})"))
+        assertEquals("(Assignment ⟦\\rightarrow⟧ Term Final)", n("(Assignment \\rightarrow Term Final)"))
+        assertEquals("⟦P_G(k) = P_{G-e}(k) - P_{G/e}(k)⟧ ও tree-এর জন্য ⟦k(k-1)^{n-1}⟧।", n("P_G(k) = P_{G-e}(k) - P_{G/e}(k) ও tree-এর জন্য k(k-1)^{n-1}।"))
+    }
+
+    @Test fun fileNamesAreNotMath() {
+        val src = "বর্তমান টার্মের সাজেশন (421_X_Y.pdf) এবং notes_v2.md আর x_1 \\le y_1"
+        assertEquals("বর্তমান টার্মের সাজেশন (421_X_Y.pdf) এবং notes_v2.md আর ⟦x_1 \\le y_1⟧", n(src))
+    }
+
+    @Test fun tableEndsAtFirstLineWithoutPipes() {
+        val out = n("| a | b |\n|---|---|\n| 1 | 2 |\n৩. পরের অংশ\nআরও লেখা")
+        assertEquals("| a | b |\n|---|---|\n| 1 | 2 |\n\n### ৩. পরের অংশ\nআরও লেখা", out)
+    }
+
+    @Test fun banglaNumberedTitlesBecomeHeadings() {
+        val out = n("নিচে দেওয়া হলো:\n১. পরীক্ষার কাঠামো ও গাইডলাইন\nস্যারের গাইডলাইন অনুযায়ী:\nক) বড় একটি প্যাটার্ন পর্যবেক্ষণ (Assignment \\rightarrow Term Final)\n২. এটা একটা পুরো বাক্য।")
+        assertEquals(
+            "নিচে দেওয়া হলো:\n### ১. পরীক্ষার কাঠামো ও গাইডলাইন\nস্যারের গাইডলাইন অনুযায়ী:\n#### ক) বড় একটি প্যাটার্ন পর্যবেক্ষণ (Assignment ⟦\\rightarrow⟧ Term Final)\n২. এটা একটা পুরো বাক্য।",
+            out,
+        )
+    }
 }

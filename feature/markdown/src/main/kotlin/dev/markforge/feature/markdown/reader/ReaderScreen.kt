@@ -116,7 +116,7 @@ fun ReaderScreen(
         ReaderStyles.from(theme, state.lineNumbers, (statusTop + 76.dp).value.toInt(), navBottom.value.toInt())
     }
     val styleJson = remember(style) { ReaderStyles.styleJson(style) }
-    val payloadJson = remember(state.document) { state.document?.let { ReaderStyles.payloadJson(it, style) } }
+    val payloadJson = remember(state.document) { state.document?.let { ReaderStyles.payloadJson(it, style, softBreaks = isPaste) } }
 
     val controller = remember { ReaderController() }
     val snackbar = remember { SnackbarHostState() }

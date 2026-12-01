@@ -15,9 +15,12 @@
   var mathjaxReady = null, mermaidReady = null;
   var renderToken = 0;
 
-  function parser() {
-    if (md) return md;
-    md = window.markdownit({ html: true, linkify: true, typographer: false, breaks: false });
+  var mdBreaks = null;
+  function parser(breaks) {
+    if (md && mdBreaks === !!breaks) return md;
+    mdBreaks = !!breaks;
+    // breaks: keep single line breaks (copied LLM answers often have no blank lines between blocks).
+    md = window.markdownit({ html: true, linkify: true, typographer: false, breaks: mdBreaks });
     if (window.markdownitFootnote) md.use(window.markdownitFootnote);
     md.validateLink = function (url) {
       var u = String(url).trim().toLowerCase();
@@ -260,7 +263,7 @@
     try {
       applyStyle(payload.style);
       var tpl = document.createElement('template');
-      tpl.innerHTML = parser().render(payload.markdown || '');
+      tpl.innerHTML = parser(payload.softBreaks).render(payload.markdown || '');
       var frag = tpl.content;
       sanitize(frag);
       var toc = headings(frag, math);
@@ -272,7 +275,7 @@
       content.innerHTML = '';
       content.appendChild(frag);
       var info = { toc: toc, words: wordCount(content.textContent), math: mathCount, diagrams: mermaidNodes.length };
-      if (bridge && bridge.onRendered) bridge.onRendered(JSON.stringify(info));
+      try { if (bridge && bridge.onRendered) bridge.onRendered(JSON.stringify(info)); } catch (e) { console.log('MarkForge bridge: ' + e); }
 
       var jobs = [];
       if (mathCount > 0) {
@@ -298,12 +301,16 @@
           });
         }));
       }
-      return Promise.all(jobs).then(function () {
+      Promise.all(jobs).then(function () {
         if (token === renderToken && bridge && bridge.onTypeset) bridge.onTypeset();
       }).catch(function (e) { if (bridge && bridge.onError) bridge.onError(String(e && e.message || e)); });
+      // Returned straight to evaluateJavascript's callback as well, so the app hears about the
+      // render even if the JS bridge call doesn't arrive.
+      return info;
     } catch (e) {
+      console.log('MarkForge render error: ' + (e && e.message || e));
       if (bridge && bridge.onError) bridge.onError(String(e && e.message || e));
-      return Promise.resolve();
+      return { toc: [], words: 0, math: 0, diagrams: 0, error: String(e && e.message || e) };
     }
   }
 

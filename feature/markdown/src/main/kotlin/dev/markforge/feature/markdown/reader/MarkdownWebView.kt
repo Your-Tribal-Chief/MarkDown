@@ -59,7 +59,7 @@ class ReaderController {
     }
 }
 
-private class PageState {
+private class PageState(val onInfo: (String) -> Unit) {
     var ready = false
     var renderedPayload: String? = null
     var appliedStyle: String? = null
@@ -70,7 +70,9 @@ private class PageState {
         if (!ready) return
         val payload = pendingPayload
         if (payload != null && payload != renderedPayload) {
-            wv.evaluateJavascript("MF.render($payload)", null)
+            wv.evaluateJavascript("MF.render($payload)") { result ->
+                if (!result.isNullOrBlank() && result != "null") onInfo(result)
+            }
             renderedPayload = payload
             appliedStyle = null
         }
@@ -99,7 +101,7 @@ fun MarkdownWebView(
     val progress by rememberUpdatedState(onScrollProgress)
     val findResult by rememberUpdatedState(onFindResult)
     val copied by rememberUpdatedState(onCodeCopied)
-    val page = remember { PageState() }
+    val page = remember { PageState { json -> rendered(Toc.parseInfo(json)) } }
 
     AndroidView(
         modifier = modifier,

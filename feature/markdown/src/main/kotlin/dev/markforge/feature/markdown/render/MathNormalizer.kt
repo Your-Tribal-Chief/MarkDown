@@ -35,6 +35,23 @@ object MathNormalizer {
 
     fun placeholder(index: Int) = "$OPEN$index$CLOSE"
 
+    private val banglaSection = Regex("^[০-৯]{1,2}[.)]\\s+\\S.*")
+    private val banglaSubsection = Regex("^[ক-ঞ]\\)\\s+\\S.*")
+
+    /**
+     * Copied answers often lose their heading markers but keep Bangla numbering ("১. …", "ক) …").
+     * Markdown doesn't treat Bangla digits as a list, so such lines would run into the paragraph
+     * above. A short standalone line like that, not ending a sentence, becomes a heading.
+     */
+    internal fun promoteHeading(line: String): String {
+        if (line.length > 110 || line.isBlank() || line.trimEnd().last() in "।.!?:;,") return line
+        return when {
+            banglaSection.matches(line) -> "### $line"
+            banglaSubsection.matches(line) -> "#### $line"
+            else -> line
+        }
+    }
+
     private val tableRow = Regex("^\\s{0,3}\\|.*\\|.*$")
     private val tableDelimiter = Regex("^\\s{0,3}\\|?\\s*:?-{3,}:?\\s*(\\|\\s*:?-{3,}:?\\s*)*\\|?\\s*$")
 
@@ -56,6 +73,7 @@ object MathNormalizer {
 
         var i = 0
         var previousProse: String? = null
+        var inTable = false
         while (i < lines.size) {
             val line = lines[i]
             val open = fenceOpen.matchEntire(line)
@@ -67,12 +85,20 @@ object MathNormalizer {
                 if (startsTable && previousProse != null && previousProse.isNotBlank() && !tableRow.matches(previousProse)) {
                     prose.append('\n')
                 }
-                prose.append(line).append('\n')
+                // ...and the blank line after it: otherwise every following line becomes a table row.
+                if (inTable && line.isNotBlank() && !line.contains('|')) {
+                    prose.append('\n')
+                    inTable = false
+                }
+                if (startsTable) inTable = true
+                if (line.isBlank()) inTable = false
+                prose.append(promoteHeading(line)).append('\n')
                 previousProse = line
                 i++
                 continue
             }
             previousProse = null
+            inTable = false
             flush()
             val marker = open!!.groupValues[2]
             val close = Regex("^(?:[ \\t]*>)*[ \\t]*${if (marker[0] == '`') "`" else "~"}{${marker.length},}[ \\t]*$")

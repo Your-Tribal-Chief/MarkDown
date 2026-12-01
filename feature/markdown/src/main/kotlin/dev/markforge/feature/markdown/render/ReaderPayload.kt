@@ -19,6 +19,8 @@ data class RenderPayload(
     val markdown: String,
     val math: List<MathSegment>,
     val style: ReaderStyle,
+    /** Treat single line breaks as breaks (pasted answers). */
+    val softBreaks: Boolean = false,
 )
 
 object ReaderStyles {
@@ -68,8 +70,8 @@ object ReaderStyles {
         )
     }
 
-    fun payloadJson(normalized: NormalizedMarkdown, style: ReaderStyle): String =
-        json.encodeToString(RenderPayload.serializer(), RenderPayload(normalized.markdown, normalized.math, style))
+    fun payloadJson(normalized: NormalizedMarkdown, style: ReaderStyle, softBreaks: Boolean = false): String =
+        json.encodeToString(RenderPayload.serializer(), RenderPayload(normalized.markdown, normalized.math, style, softBreaks))
 
     fun styleJson(style: ReaderStyle): String = json.encodeToString(ReaderStyle.serializer(), style)
 }
