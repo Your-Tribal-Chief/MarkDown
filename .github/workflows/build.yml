@@ -66,6 +66,15 @@ jobs:
       - name: Full verification (all tests, lint, APK)
         run: set -o pipefail; $GRADLE :core:model:test testDebugUnitTest lintDebug assembleDebug 2>&1 | tee -a build-log.txt
 
+      - name: Confirm the real LaTeX compile test ran
+        run: |
+          X=$(find feature/latex/build/test-results -name '*RealCompileSmokeTest*.xml' | head -n1)
+          test -n "$X" || { echo "::error title=TeX smoke test::no result file"; exit 1; }
+          if grep -q '<skipped' "$X"; then echo "::error title=TeX smoke test::was skipped"; exit 1; fi
+          T=$(grep -o 'testcase name="[^"]*" classname="[^"]*" time="[^"]*"' "$X" | grep -o 'time="[^"]*"')
+          R=$(grep -o 'PASS [^{]*' "$X" | tr '\n' ';')
+          echo "::notice title=On-device TeX engine compiled real PDFs::$T $R"
+
       - name: Inspect APK
         run: |
           APK=$(ls app/build/outputs/apk/debug/*.apk | head -n1)
