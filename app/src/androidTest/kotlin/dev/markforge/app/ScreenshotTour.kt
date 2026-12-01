@@ -69,7 +69,7 @@ class ScreenshotTour {
         val session = GlobalContext.get().get<PasteSession>()
         compose.runOnUiThread { session.dispatch(PasteAction.TextChanged(SAMPLE)) }
         shot("02_quick_paste")
-        compose.onNode(hasText("Preview") and hasClickAction()).performScrollTo().performClick()
+        compose.onNode(hasText("Preview") and hasClickAction()).performClick()
         waitOrExplain(30_000) { compose.onAllNodes(hasText("Temporary, not saved")).fetchSemanticsNodes().isNotEmpty() }
         shot("03_reader_bare_math", settleMs = 9000) // WebView + MathJax
         back()
@@ -95,7 +95,7 @@ class ScreenshotTour {
         tab("Library")
         shot("08_library_dark", settleMs = 2000)
         tab("Paste")
-        compose.onNode(hasText("Preview") and hasClickAction()).performScrollTo().performClick()
+        compose.onNode(hasText("Preview") and hasClickAction()).performClick()
         shot("09_reader_dark", settleMs = 9000)
     }
 

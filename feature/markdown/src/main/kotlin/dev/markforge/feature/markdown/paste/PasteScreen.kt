@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -54,6 +55,7 @@ fun PasteScreen(
         }
     }
 
+    Box(Modifier.fillMaxSize()) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().imePadding().padding(contentPadding),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -100,14 +102,6 @@ fun PasteScreen(
             }
         }
 
-        GlassPillButton(
-            text = "Preview",
-            onClick = onPreview,
-            prominent = true,
-            enabled = state.canPreview,
-            modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
-        )
-
         val status = state.message ?: when {
             state.text.isEmpty() -> "Nothing is saved until you choose Save in the preview."
             state.savedName != null && !state.dirty -> "Saved to Library as ${state.savedName}."
@@ -119,6 +113,21 @@ fun PasteScreen(
             color = if (state.message != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 22.dp),
         )
-        Spacer(Modifier.height(16.dp))
+        // Room for the floating Preview button.
+        Spacer(Modifier.height(80.dp))
+    }
+    // Always reachable above the tab bar, however long the pasted text is.
+    if (state.canPreview) {
+        GlassPillButton(
+            text = "Preview",
+            onClick = onPreview,
+            prominent = true,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .imePadding()
+                .padding(bottom = contentPadding.calculateBottomPadding() + 4.dp, start = 24.dp, end = 24.dp)
+                .fillMaxWidth(),
+        )
+    }
     }
 }
