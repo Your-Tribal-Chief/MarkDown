@@ -33,7 +33,7 @@ class DeviceEndToEndTest {
             val engine = org.koin.core.context.GlobalContext.get().get<dev.markforge.feature.latex.engine.TexEngine>()
             val screen = compose.onAllNodes(androidx.compose.ui.test.hasText("", substring = true), useUnmergedTree = true)
                 .fetchSemanticsNodes().mapNotNull { n ->
-                    n.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text)?.joinToString(" ")
+                    n.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Text) { null }?.joinToString(" ")
                 }.distinct().take(40)
             throw AssertionError(
                 "Timed out. Engine status=${engine.status.value}, progress=${engine.progress.value}\n" +

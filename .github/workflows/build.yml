@@ -151,7 +151,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: Build test APKs
-        run: ./gradlew --no-daemon -Dorg.gradle.jvmargs=-Xmx4g :app:assembleDebug :app:assembleDebugAndroidTest
+        run: set -o pipefail; ./gradlew --no-daemon -Dorg.gradle.jvmargs=-Xmx4g :app:assembleDebug :app:assembleDebugAndroidTest 2>&1 | tee device-log.txt
 
       - name: Run on emulator
         uses: reactivecircus/android-emulator-runner@v2
