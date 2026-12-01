@@ -279,5 +279,5 @@ private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) 
 }
 
 object BuildInfo {
-    const val VERSION_LABEL = "0.4.1"
+    const val VERSION_LABEL = "0.4.2"
 }

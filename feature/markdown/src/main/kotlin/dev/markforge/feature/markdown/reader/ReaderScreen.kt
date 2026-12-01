@@ -165,7 +165,8 @@ fun ReaderScreen(
 
         when {
             state.error != null -> ErrorState(state.error!!, onBack, Modifier.align(Alignment.Center))
-            state.loading || (payloadJson != null && state.info == null) ->
+            // Rendering itself takes milliseconds (math typesets in afterwards); only reading the file is slow.
+            state.loading ->
                 CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color(theme.colors.accent))
         }
 

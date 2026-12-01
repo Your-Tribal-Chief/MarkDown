@@ -101,7 +101,13 @@ fun MarkdownWebView(
     val progress by rememberUpdatedState(onScrollProgress)
     val findResult by rememberUpdatedState(onFindResult)
     val copied by rememberUpdatedState(onCodeCopied)
-    val page = remember { PageState { json -> rendered(Toc.parseInfo(json)) } }
+    val page = remember {
+        PageState { json ->
+            val info = Toc.parseInfo(json)
+            android.util.Log.i("MarkForgeReader", "rendered via evaluateJavascript: ${info.toc.size} headings, ${info.math} math, ${info.words} words")
+            rendered(info)
+        }
+    }
 
     AndroidView(
         modifier = modifier,
@@ -122,6 +128,7 @@ fun MarkdownWebView(
                         @JavascriptInterface
                         fun onRendered(json: String) {
                             val info = Toc.parseInfo(json)
+                            android.util.Log.i("MarkForgeReader", "rendered via bridge: ${info.toc.size} headings")
                             main.post { rendered(info) }
                         }
 

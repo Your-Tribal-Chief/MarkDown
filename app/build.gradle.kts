@@ -12,8 +12,8 @@ android {
         applicationId = "dev.markforge.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.4.1"
+        versionCode = 6
+        versionName = "0.4.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Each instrumented test gets a fresh app (no leftover projects or crash reports).
         testInstrumentationRunnerArguments["clearPackageData"] = "true"

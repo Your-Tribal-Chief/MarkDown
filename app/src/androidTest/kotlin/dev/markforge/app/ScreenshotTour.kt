@@ -72,6 +72,9 @@ class ScreenshotTour {
         compose.onNode(hasText("Preview") and hasClickAction()).performClick()
         waitOrExplain(30_000) { compose.onAllNodes(hasText("Temporary, not saved")).fetchSemanticsNodes().isNotEmpty() }
         shot("03_reader_bare_math", settleMs = 9000) // WebView + MathJax
+        compose.onNode(androidx.compose.ui.test.hasContentDescription("Contents") and hasClickAction()).performClick()
+        shot("03b_reader_contents", settleMs = 1500)
+        back()
         back()
 
         tab("PDF")

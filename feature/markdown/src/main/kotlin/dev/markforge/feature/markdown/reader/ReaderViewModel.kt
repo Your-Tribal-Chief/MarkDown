@@ -104,7 +104,10 @@ class ReaderViewModel(
         }
     }
 
-    fun onRendered(info: RenderInfo) = content.update { it.copy(info = info) }
+    fun onRendered(info: RenderInfo) {
+        content.update { it.copy(info = info) }
+        android.util.Log.i("MarkForgeReader", "state updated: info=${content.value.info != null}")
+    }
 
     fun selectTheme(id: String) {
         viewModelScope.launch { settings.setReaderThemeId(id) }

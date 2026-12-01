@@ -50,9 +50,11 @@ if LOGCAT:
             out.append("CRASH\n" + "\n".join(block[:40]))
         elif "chromium" in line and ("Uncaught" in line or "CONSOLE" in line and "error" in line.lower()):
             out.append("WEBVIEW " + line.strip()[:400])
-    tagged = [l.strip()[:300] for l in cat if "MarkForgeTex" in l or "MarkForgeGlass" in l]
+    tagged = [l.strip()[:300] for l in cat if "MarkForgeTex" in l or "MarkForgeGlass" in l or "MarkForgeReader" in l]
     if tagged:
-        out.append("ENGINE/GLASS LOG (last 50)\n" + "\n".join(tagged[-50:]))
+        reader = [l for l in tagged if "MarkForgeReader" in l]
+        out.append("READER LOG\n" + "\n".join(reader[-12:]))
+        out.append("ENGINE/GLASS LOG (last 30)\n" + "\n".join([l for l in tagged if "MarkForgeReader" not in l][-30:]))
 
 # 2. Kotlin / Java / AAPT / KSP compiler errors.
 err = re.compile(r"^(e: |error: |.*\.(kt|java|xml):\d+: error|ERROR:|AAPT: error)")
