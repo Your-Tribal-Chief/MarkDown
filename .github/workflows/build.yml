@@ -103,19 +103,6 @@ jobs:
           path: MarkForge-debug.apk
           if-no-files-found: error
 
-      - name: Publish APK as the "latest" release (main only)
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          VERSION=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | cut -d'"' -f2)
-          NOTES="MarkForge $VERSION debug build from commit ${GITHUB_SHA::7} (CI run #${GITHUB_RUN_NUMBER}).
-          Install: download MarkForge-debug.apk on your phone, open it, and allow installs from this source when Android asks.
-          This is a debug-signed build; uninstall it before installing a build signed with a different key."
-          gh release delete latest --yes --cleanup-tag 2>/dev/null || true
-          gh release create latest MarkForge-debug.apk --target "$GITHUB_SHA" --prerelease \
-            --title "MarkForge $VERSION (latest build)" --notes "$NOTES"
-
       - name: Report failure details
         if: failure()
         run: python3 .github/scripts/annotate_failures.py build-log.txt
@@ -129,3 +116,117 @@ jobs:
             **/build/reports/
             **/build/test-results/
           if-no-files-found: ignore
+
+  device-tests:
+    name: On-device tests (Android 14 emulator)
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Free disk space for the emulator
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" || true
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Cache TeX engine bundle
+        uses: actions/cache@v4
+        with:
+          path: .texbundle-cache
+          key: texbundle-${{ hashFiles('feature/latex/texbundle.lock.json') }}
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Build test APKs
+        run: ./gradlew --no-daemon -Dorg.gradle.jvmargs=-Xmx4g :app:assembleDebug :app:assembleDebugAndroidTest
+
+      - name: Run on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          ram-size: 4096M
+          disk-size: 8000M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            adb logcat -c || true
+            ./gradlew --no-daemon :app:connectedDebugAndroidTest > device-log.txt 2>&1 || (adb logcat -d > logcat.txt; tail -n 80 device-log.txt; exit 1)
+            adb logcat -d > logcat.txt
+
+      - name: Report device test results
+        if: always()
+        run: |
+          python3 .github/scripts/annotate_failures.py device-log.txt logcat.txt --notice-only-on-success
+
+      - name: Collect screenshots
+        if: always()
+        run: |
+          mkdir -p screenshots
+          find app/build/outputs -path '*additional_output*' -name '*.png' -exec cp {} screenshots/ \; || true
+          ls screenshots | head -20
+          echo "::notice title=Screenshots captured::$(ls screenshots | wc -l) files"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: device-screenshots
+          path: screenshots/
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: device-test-reports
+          path: |
+            device-log.txt
+            logcat.txt
+            app/build/outputs/androidTest-results/
+            app/build/reports/androidTests/
+          if-no-files-found: ignore
+
+  release:
+    name: Publish APK
+    needs: [build, device-tests]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: MarkForge-debug-apk
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: device-screenshots
+          path: screenshots
+      - name: Package screenshots
+        run: cd screenshots && zip -q ../MarkForge-screenshots.zip *.png || true
+      - name: Publish APK as the "latest" release (main only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | cut -d'"' -f2)
+          NOTES="MarkForge $VERSION debug build from commit ${GITHUB_SHA::7} (CI run #${GITHUB_RUN_NUMBER}).
+          Install: download MarkForge-debug.apk on your phone, open it, and allow installs from this source when Android asks.
+          This is a debug-signed build; uninstall it before installing a build signed with a different key."
+          gh release delete latest --yes --cleanup-tag 2>/dev/null || true
+          FILES="MarkForge-debug.apk"; if [ -f MarkForge-screenshots.zip ]; then FILES="$FILES MarkForge-screenshots.zip"; fi
+          gh release create latest $FILES --target "$GITHUB_SHA" --prerelease \
+            --title "MarkForge $VERSION (latest build)" --notes "$NOTES"
+
+

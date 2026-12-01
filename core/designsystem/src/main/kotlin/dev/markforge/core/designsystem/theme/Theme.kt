@@ -11,7 +11,6 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
@@ -20,7 +19,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
-import dev.chrisbanes.haze.HazeState
 import dev.markforge.core.model.DarkModePreference
 import dev.markforge.core.model.GlassStyleConfig
 import dev.markforge.core.model.UiStyle
@@ -28,8 +26,6 @@ import dev.markforge.core.model.UiStyle
 val LocalGlassConfig = staticCompositionLocalOf { GlassStyleConfig() }
 val LocalGlassIsDark = staticCompositionLocalOf { false }
 
-/** Backdrop that glass layers blur. Provided by the app shell; null means "no backdrop to sample". */
-val LocalHazeState = compositionLocalOf<HazeState?> { null }
 
 object MarkForgePalette {
     val IceBase = Color(0xFFEEF1F8)

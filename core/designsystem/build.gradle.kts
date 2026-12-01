@@ -32,7 +32,6 @@ dependencies {
     api(libs.compose.material.icons.core)
     api(libs.compose.animation)
     api(libs.compose.ui.tooling.preview)
-    api(libs.haze)
     debugImplementation(libs.compose.ui.tooling)
 
     testImplementation(libs.junit)

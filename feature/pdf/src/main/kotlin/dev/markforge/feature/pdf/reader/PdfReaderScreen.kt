@@ -88,8 +88,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.haze
 import dev.markforge.core.designsystem.component.GlassPillButton
 import dev.markforge.core.designsystem.component.LiquidGlassCard
 import dev.markforge.core.designsystem.component.LiquidGlassSurface
@@ -97,7 +95,12 @@ import dev.markforge.core.designsystem.component.PdfThemeTile
 import dev.markforge.core.designsystem.component.TintSwatchRow
 import dev.markforge.core.designsystem.component.pdfColorFilter
 import dev.markforge.core.designsystem.icon.MarkForgeIcons
-import dev.markforge.core.designsystem.theme.LocalHazeState
+import dev.markforge.core.designsystem.component.GlassToolbarIcon
+import dev.markforge.core.designsystem.component.LiquidGlassTopBar
+import dev.markforge.core.designsystem.glass.LocalGlassBackdrop
+import dev.markforge.core.designsystem.glass.glassBackdropSource
+import dev.markforge.core.designsystem.glass.rememberGlassBackdrop
+import dev.markforge.core.designsystem.theme.LocalGlassIsDark
 import dev.markforge.core.model.PdfColorMatrices
 import dev.markforge.core.model.PdfPagingMode
 import dev.markforge.core.model.PdfReadingConfig
@@ -130,13 +133,13 @@ fun PdfReaderScreen(
     var sheet by remember { mutableStateOf(PdfSheet.NONE) }
     var menu by remember { mutableStateOf(false) }
     var jumpDialog by remember { mutableStateOf(false) }
-    val haze = remember { HazeState() }
+    val pagesBackdrop = rememberGlassBackdrop(base = backdrop)
     val context = LocalContext.current
 
     LaunchedEffect(current) { viewModel.currentPage = current }
 
     Box(Modifier.fillMaxSize().background(backdrop)) {
-        Box(Modifier.fillMaxSize().haze(haze)) {
+        Box(Modifier.fillMaxSize().glassBackdropSource(pagesBackdrop)) {
             when {
                 session != null && session.pageCount > 0 -> {
                     if (config.paging == PdfPagingMode.VERTICAL) {
@@ -159,31 +162,26 @@ fun PdfReaderScreen(
         }
 
         val count = session?.pageCount ?: 0
-        CompositionLocalProvider(LocalHazeState provides haze) {
+        val darkChrome = config.mode != PdfThemeMode.ORIGINAL && config.mode != PdfThemeMode.SEPIA
+        CompositionLocalProvider(LocalGlassBackdrop provides pagesBackdrop, LocalGlassIsDark provides darkChrome) {
             AnimatedVisibility(
                 visible = chrome || state.error != null,
                 modifier = Modifier.align(Alignment.TopCenter),
                 enter = slideInVertically { -it } + fadeIn(),
                 exit = slideOutVertically { -it } + fadeOut(),
             ) {
-                LiquidGlassSurface(
-                    modifier = Modifier.statusBarsPadding().padding(horizontal = 10.dp, vertical = 6.dp).fillMaxWidth().height(56.dp),
-                    shape = RoundedCornerShape(28.dp),
-                    elevation = 8.dp,
-                    role = null,
-                ) {
-                    Row(Modifier.fillMaxSize().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onBack) { Icon(MarkForgeIcons.Back, contentDescription = "Back") }
-                        Column(Modifier.weight(1f)) {
-                            Text(state.title.ifBlank { "PDF" }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (count > 0) {
-                                Text("Page ${PageJump.label(current, count)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                        IconButton(onClick = { sheet = PdfSheet.THEME }) { Icon(MarkForgeIcons.Palette, contentDescription = "Reading theme") }
-                        IconButton(onClick = { sheet = PdfSheet.THUMBNAILS }, enabled = count > 0) { Icon(MarkForgeIcons.Grid, contentDescription = "Page thumbnails") }
+                val ink = if (darkChrome) Color(0xFFF2F2F7) else Color(0xFF111114)
+                MaterialTheme(colorScheme = MaterialTheme.colorScheme.copy(onSurface = ink, onSurfaceVariant = ink.copy(alpha = 0.65f))) {
+                    LiquidGlassTopBar(
+                        title = state.title.ifBlank { "PDF" },
+                        subtitle = if (count > 0) "Page ${PageJump.label(current, count)}" else null,
+                        onBack = onBack,
+                        edgeColor = Color.Transparent,
+                    ) {
+                        GlassToolbarIcon(MarkForgeIcons.Palette, "Reading theme", { sheet = PdfSheet.THEME })
+                        GlassToolbarIcon(MarkForgeIcons.Grid, "Page thumbnails", { sheet = PdfSheet.THUMBNAILS }, enabled = count > 0)
                         Box {
-                            IconButton(onClick = { menu = true }) { Icon(MarkForgeIcons.More, contentDescription = "More options") }
+                            GlassToolbarIcon(MarkForgeIcons.More, "More options", { menu = true })
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                 val vertical = config.paging == PdfPagingMode.VERTICAL
                                 DropdownMenuItem(

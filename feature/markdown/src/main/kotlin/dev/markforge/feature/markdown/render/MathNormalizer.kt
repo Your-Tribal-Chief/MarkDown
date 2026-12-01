@@ -35,6 +35,9 @@ object MathNormalizer {
 
     fun placeholder(index: Int) = "$OPEN$index$CLOSE"
 
+    private val tableRow = Regex("^\\s{0,3}\\|.*\\|.*$")
+    private val tableDelimiter = Regex("^\\s{0,3}\\|?\\s*:?-{3,}:?\\s*(\\|\\s*:?-{3,}:?\\s*)*\\|?\\s*$")
+
     fun normalize(source: String): NormalizedMarkdown {
         val text = source.replace("\r\n", "\n").replace('\r', '\n')
             .replace(OPEN.toString(), "").replace(CLOSE.toString(), "")
@@ -52,15 +55,24 @@ object MathNormalizer {
         }
 
         var i = 0
+        var previousProse: String? = null
         while (i < lines.size) {
             val line = lines[i]
             val open = fenceOpen.matchEntire(line)
             val isFence = open != null && !(open.groupValues[2][0] == '`' && open.groupValues[3].contains('`'))
             if (!isFence) {
+                // Copied LLM answers often lose the blank line before a table; without it Markdown
+                // swallows the table into the previous paragraph or list item.
+                val startsTable = tableRow.matches(line) && i + 1 < lines.size && tableDelimiter.matches(lines[i + 1])
+                if (startsTable && previousProse != null && previousProse.isNotBlank() && !tableRow.matches(previousProse)) {
+                    prose.append('\n')
+                }
                 prose.append(line).append('\n')
+                previousProse = line
                 i++
                 continue
             }
+            previousProse = null
             flush()
             val marker = open!!.groupValues[2]
             val close = Regex("^(?:[ \\t]*>)*[ \\t]*${if (marker[0] == '`') "`" else "~"}{${marker.length},}[ \\t]*$")
@@ -78,12 +90,22 @@ object MathNormalizer {
         return NormalizedMarkdown(out.toString(), math)
     }
 
-    private fun processProse(s: String, out: StringBuilder, math: MutableList<MathSegment>) {
+    private fun processProse(s: String, finalOut: StringBuilder, math: MutableList<MathSegment>) {
         val n = s.length
         var i = 0
+        // Plain text between code spans and delimited math collects here; flush() scans it for
+        // bare LaTeX (math pasted without its $ delimiters) before it reaches the output.
+        val out = StringBuilder()
+
+        fun flush() {
+            if (out.isEmpty()) return
+            BareMath.wrap(out.toString(), finalOut, math)
+            out.setLength(0)
+        }
 
         fun emit(tex: String, display: Boolean) {
-            out.append(placeholder(math.size))
+            flush()
+            finalOut.append(placeholder(math.size))
             math.add(MathSegment(tex, display))
         }
 
@@ -94,7 +116,8 @@ object MathNormalizer {
                     val run = runLength(s, i, '`')
                     val end = findBacktickClose(s, i + run, run)
                     if (end >= 0) {
-                        out.append(s, i, end + run)
+                        flush()
+                        finalOut.append(s, i, end + run)
                         i = end + run
                     } else {
                         out.append(s, i, i + run)
@@ -168,6 +191,7 @@ object MathNormalizer {
                 }
             }
         }
+        flush()
     }
 
     private fun runLength(s: String, from: Int, ch: Char): Int {

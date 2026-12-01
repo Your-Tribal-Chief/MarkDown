@@ -39,10 +39,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import dev.markforge.core.data.repo.SafFileRepository
 import dev.markforge.core.data.util.SafUris
-import dev.markforge.core.designsystem.component.GlassIconButton
 import dev.markforge.core.designsystem.component.LiquidGlassCard
 import dev.markforge.core.designsystem.component.LiquidGlassTopBar
-import dev.markforge.core.designsystem.icon.MarkForgeIcons
 import dev.markforge.core.designsystem.theme.MarkForgeFonts
 import dev.markforge.core.model.DocumentType
 import kotlinx.coroutines.Dispatchers
@@ -58,10 +56,7 @@ import org.koin.compose.koinInject
 @Composable
 fun DocumentPreviewScreen(uri: String, type: DocumentType, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
-        LiquidGlassTopBar(
-            title = SafUris.displayNameFallback(uri),
-            navigation = { GlassIconButton(MarkForgeIcons.Back, "Back", onBack) },
-        )
+        LiquidGlassTopBar(title = SafUris.displayNameFallback(uri), onBack = onBack)
         if (type == DocumentType.PDF) PdfPages(uri) else PlainText(uri, type)
     }
 }

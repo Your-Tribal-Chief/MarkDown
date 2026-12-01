@@ -14,6 +14,7 @@ import org.koin.core.context.startKoin
 class MarkForgeApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        CrashReporter.install(this)
         // Guard: test runners (and some process restarts) can create the Application more than once.
         if (GlobalContext.getOrNull() == null) {
             startKoin {

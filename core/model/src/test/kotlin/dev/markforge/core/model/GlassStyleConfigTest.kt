@@ -11,7 +11,8 @@ class GlassStyleConfigTest {
     }
 
     @Test fun outOfRangeValuesAreClamped() {
-        val c = GlassStyleConfig(blurRadiusDp = 500f, frost = -3f, specularSheen = 9f).clamped()
+        val c = GlassStyleConfig(blurRadiusDp = 500f, frost = -3f, specularSheen = 9f, refraction = 4f).clamped()
+        assertEquals(1f, c.refraction, 0f)
         assertEquals(60f, c.blurRadiusDp, 0f)
         assertEquals(0f, c.frost, 0f)
         assertEquals(1f, c.specularSheen, 0f)

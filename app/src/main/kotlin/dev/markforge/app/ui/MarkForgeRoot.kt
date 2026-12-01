@@ -31,8 +31,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.haze
 import dev.markforge.app.AppEvent
 import dev.markforge.app.AppViewModel
 import dev.markforge.app.navigation.Routes
@@ -40,7 +38,9 @@ import dev.markforge.app.navigation.TopLevelDestination
 import dev.markforge.core.designsystem.component.GlassNavItem
 import dev.markforge.core.designsystem.component.LiquidGlassNavBar
 import dev.markforge.core.designsystem.component.MeshGradientBackdrop
-import dev.markforge.core.designsystem.theme.LocalHazeState
+import dev.markforge.core.designsystem.glass.LocalGlassBackdrop
+import dev.markforge.core.designsystem.glass.glassBackdropSource
+import dev.markforge.core.designsystem.glass.rememberGlassBackdrop
 import dev.markforge.core.designsystem.theme.MarkForgeTheme
 import dev.markforge.core.model.DocumentType
 import android.net.Uri
@@ -84,18 +84,20 @@ fun MarkForgeRoot(appViewModel: AppViewModel) {
             }
         }
 
+        CrashReportDialog()
+
         val backStack by nav.currentBackStackEntryAsState()
         val route = backStack?.destination?.route
         val current = TopLevelDestination.fromRoute(route) ?: TopLevelDestination.LIBRARY
-        val chromeHaze = remember { HazeState() }
-        val meshHaze = remember { HazeState() }
+        val chromeBackdrop = rememberGlassBackdrop()
+        val meshBackdrop = rememberGlassBackdrop()
 
         Box(Modifier.fillMaxSize()) {
             // Everything in this box is what the floating tab bar refracts.
-            Box(Modifier.fillMaxSize().haze(chromeHaze)) {
+            Box(Modifier.fillMaxSize().glassBackdropSource(chromeBackdrop)) {
                 // In-content glass (cards, pills) refracts the mesh that sits behind it.
-                MeshGradientBackdrop(Modifier.fillMaxSize().haze(meshHaze))
-                CompositionLocalProvider(LocalHazeState provides meshHaze) {
+                MeshGradientBackdrop(Modifier.fillMaxSize().glassBackdropSource(meshBackdrop))
+                CompositionLocalProvider(LocalGlassBackdrop provides meshBackdrop) {
                     NavHost(nav, startDestination = TopLevelDestination.LIBRARY.route) {
                         composable(TopLevelDestination.LIBRARY.route) {
                             LibraryScreen(
@@ -179,7 +181,7 @@ fun MarkForgeRoot(appViewModel: AppViewModel) {
                 enter = slideInVertically { it } + fadeIn(),
                 exit = slideOutVertically { it } + fadeOut(),
             ) {
-                CompositionLocalProvider(LocalHazeState provides chromeHaze) {
+                CompositionLocalProvider(LocalGlassBackdrop provides chromeBackdrop) {
                     LiquidGlassNavBar(
                         items = TopLevelDestination.entries.map { GlassNavItem(it.label, it.icon) },
                         selectedIndex = current.ordinal,
@@ -202,3 +204,49 @@ private fun NavHostController.navigateToTab(tab: TopLevelDestination) {
         restoreState = true
     }
 }
+
+/** After a crash, the next launch shows what happened and offers to share it. */
+@Composable
+private fun CrashReportDialog() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var report by remember { androidx.compose.runtime.mutableStateOf(dev.markforge.app.CrashReporter.pending(context)) }
+    val text = report ?: return
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = {
+            dev.markforge.app.CrashReporter.clear(context)
+            report = null
+        },
+        title = { androidx.compose.material3.Text("MarkForge closed unexpectedly") },
+        text = {
+            androidx.compose.foundation.layout.Column {
+                androidx.compose.material3.Text("The details below help fix it. Nothing has been sent; share them if you like.")
+                androidx.compose.foundation.layout.Spacer(Modifier.padding(4.dp))
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    androidx.compose.material3.Text(
+                        text.lines().take(14).joinToString("\n"),
+                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall.copy(fontFamily = dev.markforge.core.designsystem.theme.MarkForgeFonts.Mono),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = {
+                val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(android.content.Intent.EXTRA_SUBJECT, "MarkForge crash report")
+                    putExtra(android.content.Intent.EXTRA_TEXT, text)
+                }
+                context.startActivity(android.content.Intent.createChooser(send, "Share crash report"))
+                dev.markforge.app.CrashReporter.clear(context)
+                report = null
+            }) { androidx.compose.material3.Text("Share report") }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = {
+                dev.markforge.app.CrashReporter.clear(context)
+                report = null
+            }) { androidx.compose.material3.Text("Dismiss") }
+        },
+    )
+}
+

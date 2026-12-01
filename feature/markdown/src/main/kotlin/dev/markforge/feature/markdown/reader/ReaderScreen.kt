@@ -70,14 +70,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.haze
 import dev.markforge.core.designsystem.component.GlassPillButton
 import dev.markforge.core.designsystem.component.LiquidGlassCard
 import dev.markforge.core.designsystem.component.LiquidGlassSurface
 import dev.markforge.core.designsystem.icon.MarkForgeIcons
 import dev.markforge.core.designsystem.theme.LocalGlassIsDark
-import dev.markforge.core.designsystem.theme.LocalHazeState
+import dev.markforge.core.designsystem.component.GlassToolbarIcon
+import dev.markforge.core.designsystem.component.LiquidGlassTopBar
+import dev.markforge.core.designsystem.glass.LocalGlassBackdrop
 import dev.markforge.core.designsystem.theme.MarkForgeFonts
 import dev.markforge.core.model.ReaderTheme
 import dev.markforge.core.model.ReaderThemePresets
@@ -113,13 +113,12 @@ fun ReaderScreen(
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val style = remember(theme, state.lineNumbers, statusTop, navBottom) {
-        ReaderStyles.from(theme, state.lineNumbers, (statusTop + 72.dp).value.toInt(), navBottom.value.toInt())
+        ReaderStyles.from(theme, state.lineNumbers, (statusTop + 76.dp).value.toInt(), navBottom.value.toInt())
     }
     val styleJson = remember(style) { ReaderStyles.styleJson(style) }
     val payloadJson = remember(state.document) { state.document?.let { ReaderStyles.payloadJson(it, style) } }
 
     val controller = remember { ReaderController() }
-    val readerHaze = remember { HazeState() }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -160,7 +159,7 @@ fun ReaderScreen(
                     // Android 13+ shows its own clipboard confirmation.
                     if (Build.VERSION.SDK_INT < 33) scope.launch { snackbar.showSnackbar("Code copied") }
                 },
-                modifier = Modifier.fillMaxSize().haze(readerHaze),
+                modifier = Modifier.fillMaxSize(),
             )
         }
 
@@ -170,64 +169,63 @@ fun ReaderScreen(
                 CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color(theme.colors.accent))
         }
 
-        // Floating glass chrome
-        androidx.compose.runtime.CompositionLocalProvider(LocalHazeState provides readerHaze) {
-            Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
-                LiquidGlassSurface(
-                    modifier = Modifier
-                        .statusBarsPadding()
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                        .fillMaxWidth()
-                        .height(56.dp),
-                    shape = RoundedCornerShape(28.dp),
-                    elevation = 8.dp,
-                    role = null,
-                ) {
-                    Row(Modifier.fillMaxSize().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (searching) {
-                            SearchBar(
-                                query = query,
-                                onQuery = {
-                                    query = it
-                                    controller.find(it)
-                                },
-                                current = findCurrent,
-                                total = findTotal,
-                                onNext = { controller.findNext(true) },
-                                onPrevious = { controller.findNext(false) },
-                                onClose = {
-                                    searching = false
-                                    query = ""
-                                    controller.clearFind()
-                                    findTotal = 0
-                                },
-                            )
-                        } else {
-                            IconButton(onClick = onBack) { Icon(MarkForgeIcons.Back, contentDescription = "Back") }
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    state.title.ifBlank { if (isPaste) "Preview" else "Document" },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+        // Floating glass chrome. It can't capture the WebView behind it, so it takes its
+        // darkness from the reading theme and uses the frosted material.
+        androidx.compose.runtime.CompositionLocalProvider(LocalGlassBackdrop provides null, LocalGlassIsDark provides theme.isDark) {
+            val ink = if (theme.isDark) Color(0xFFF2F2F7) else Color(0xFF111114)
+            androidx.compose.material3.MaterialTheme(
+                colorScheme = androidx.compose.material3.MaterialTheme.colorScheme.copy(onSurface = ink, onSurfaceVariant = ink.copy(alpha = 0.62f)),
+            ) {
+                Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
+                    if (searching) {
+                        LiquidGlassSurface(
+                            modifier = Modifier.statusBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp).fillMaxWidth().height(52.dp),
+                            shape = RoundedCornerShape(26.dp),
+                            elevation = 6.dp,
+                            role = null,
+                        ) {
+                            Row(Modifier.fillMaxSize().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                SearchBar(
+                                    query = query,
+                                    onQuery = {
+                                        query = it
+                                        controller.find(it)
+                                    },
+                                    current = findCurrent,
+                                    total = findTotal,
+                                    onNext = { controller.findNext(true) },
+                                    onPrevious = { controller.findNext(false) },
+                                    onClose = {
+                                        searching = false
+                                        query = ""
+                                        controller.clearFind()
+                                        findTotal = 0
+                                    },
                                 )
-                                val sub = when {
-                                    isPaste && pasteState?.isTemporary == true -> "Temporary, not saved"
-                                    isPaste && pasteState?.dirty == true -> "Edited since saving"
-                                    state.info != null -> readingTime(state.info!!.words)
-                                    else -> null
-                                }
-                                if (sub != null) {
-                                    Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
                             }
+                        }
+                    } else {
+                        val sub = when {
+                            isPaste && pasteState?.isTemporary == true -> "Temporary, not saved"
+                            isPaste && pasteState?.dirty == true -> "Edited since saving"
+                            state.info != null -> readingTime(state.info!!.words)
+                            else -> null
+                        }
+                        LiquidGlassTopBar(
+                            title = state.title.ifBlank { if (isPaste) "Preview" else "Document" },
+                            subtitle = sub,
+                            onBack = onBack,
+                            edgeColor = Color(theme.colors.background),
+                        ) {
                             if (isPaste && pasteState?.canSave == true) {
-                                TextButton(onClick = { saveDialog = true }) { Text("Save", fontWeight = FontWeight.SemiBold) }
+                                TextButton(onClick = { saveDialog = true }) {
+                                    Text("Save", fontWeight = FontWeight.SemiBold, color = Color(theme.colors.accent))
+                                }
                             }
-                            IconButton(onClick = { searching = true }) { Icon(MarkForgeIcons.Search, contentDescription = "Find in document") }
-                            IconButton(onClick = { sheet = Sheet.CONTENTS }) { Icon(MarkForgeIcons.Contents, contentDescription = "Contents") }
+                            GlassToolbarIcon(MarkForgeIcons.Search, "Find in document", { searching = true })
+                            GlassToolbarIcon(MarkForgeIcons.Contents, "Contents", { sheet = Sheet.CONTENTS })
                             Box {
-                                IconButton(onClick = { menuOpen = true }) { Icon(MarkForgeIcons.More, contentDescription = "More options") }
+                                GlassToolbarIcon(MarkForgeIcons.More, "More options", { menuOpen = true })
                                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                                     DropdownMenuItem(
                                         text = { Text("Reading theme") },
@@ -261,13 +259,13 @@ fun ReaderScreen(
                             }
                         }
                     }
-                }
-                // Reading progress
-                Box(Modifier.padding(horizontal = 34.dp).fillMaxWidth().height(2.dp)) {
-                    Box(
-                        Modifier.fillMaxWidth(progress).height(2.dp).clip(CircleShape)
-                            .background(Color(theme.colors.accent).copy(alpha = 0.8f)),
-                    )
+                    // Reading progress
+                    Box(Modifier.padding(horizontal = 34.dp).fillMaxWidth().height(2.dp)) {
+                        Box(
+                            Modifier.fillMaxWidth(progress).height(2.dp).clip(CircleShape)
+                                .background(Color(theme.colors.accent).copy(alpha = 0.8f)),
+                        )
+                    }
                 }
             }
         }

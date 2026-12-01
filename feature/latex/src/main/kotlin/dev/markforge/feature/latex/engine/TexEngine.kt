@@ -86,7 +86,9 @@ class TexEngine(private val appContext: Context) {
             wv.settings.javaScriptEnabled = true
             wv.settings.allowFileAccess = false
             wv.settings.allowContentAccess = false
-            wv.settings.blockNetworkLoads = false // only https://appassets.androidplatform.net is ever requested
+            // Don't touch blockNetworkLoads: setting it to false throws a SecurityException in apps
+            // without the INTERNET permission. Every request is answered by shouldInterceptRequest
+            // below (assets, the project folder, or a 404), so nothing ever reaches the network.
             wv.addJavascriptInterface(Bridge(), "MarkForgeEngine")
             wv.webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =

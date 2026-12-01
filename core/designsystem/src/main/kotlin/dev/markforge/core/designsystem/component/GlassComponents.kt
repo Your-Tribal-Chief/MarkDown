@@ -29,7 +29,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import dev.markforge.core.designsystem.icon.MarkForgeIcons
 import androidx.compose.ui.unit.dp
 import dev.markforge.core.designsystem.theme.LocalGlassConfig
 
@@ -50,47 +52,71 @@ fun LiquidGlassCard(
     }
 }
 
-/** Translucent top bar that floats over content (status bar aware). */
+/**
+ * iOS 26-style top controls that float over content: a round glass back button, a centred title,
+ * and the actions grouped in one glass capsule. A soft fade of [edgeColor] behind them keeps the
+ * title readable over scrolling content (Apple's "scroll edge effect").
+ */
 @Composable
 fun LiquidGlassTopBar(
     title: String,
     modifier: Modifier = Modifier,
-    navigation: (@Composable () -> Unit)? = null,
-    actions: @Composable RowScope.() -> Unit = {},
+    subtitle: String? = null,
+    onBack: (() -> Unit)? = null,
+    edgeColor: Color = MaterialTheme.colorScheme.background,
+    actions: (@Composable RowScope.() -> Unit)? = null,
 ) {
-    LiquidGlassSurface(
-        modifier = modifier
-            .statusBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+    Box(
+        modifier
             .fillMaxWidth()
-            .height(54.dp),
-        shape = RoundedCornerShape(27.dp),
-        elevation = 8.dp,
-        role = null,
+            .background(Brush.verticalGradient(listOf(edgeColor.copy(alpha = 0.92f), edgeColor.copy(alpha = 0.6f), Color.Transparent)))
+            .statusBarsPadding()
+            .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 14.dp),
     ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 8.dp).align(Alignment.Center),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (navigation != null) {
-                navigation()
-                Spacer(Modifier.width(4.dp))
-            } else {
-                Spacer(Modifier.width(10.dp))
+        Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (onBack != null) {
+                GlassIconButton(MarkForgeIcons.Back, "Back", onBack)
+                Spacer(Modifier.width(8.dp))
             }
-            Text(
-                title,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            actions()
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                if (subtitle != null) {
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (actions != null) {
+                Spacer(Modifier.width(8.dp))
+                GlassActionGroup(content = actions)
+            } else if (onBack != null) {
+                Spacer(Modifier.width(52.dp)) // keeps the title optically centred
+            }
         }
     }
 }
 
-/** Round glass icon button (44dp touch target). */
+/** Actions grouped in one glass capsule, as iOS 26 does in toolbars. */
+@Composable
+fun GlassActionGroup(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+    LiquidGlassSurface(modifier = modifier.height(48.dp), shape = CircleShape, elevation = 6.dp, role = null) {
+        Row(Modifier.padding(horizontal = 4.dp).align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, content = content)
+    }
+}
+
+/** An icon inside a [GlassActionGroup]. */
+@Composable
+fun GlassToolbarIcon(icon: ImageVector, contentDescription: String, onClick: () -> Unit, enabled: Boolean = true) {
+    androidx.compose.material3.IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(42.dp)) {
+        Icon(icon, contentDescription, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f))
+    }
+}
+
+/** Round glass icon button (iOS 26 back button style), 48dp touch target. */
 @Composable
 fun GlassIconButton(
     icon: ImageVector,
@@ -99,8 +125,9 @@ fun GlassIconButton(
     modifier: Modifier = Modifier,
 ) {
     LiquidGlassSurface(
-        modifier = modifier.size(44.dp),
+        modifier = modifier.size(48.dp),
         shape = CircleShape,
+        elevation = 6.dp,
         onClick = onClick,
         onClickLabel = contentDescription,
     ) {

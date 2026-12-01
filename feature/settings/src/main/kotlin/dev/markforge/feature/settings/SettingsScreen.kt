@@ -204,6 +204,13 @@ internal fun SettingsContent(
                     onValueChange = { onEvent(GlassEvent.Frost(it)) },
                 )
                 GlassSlider(
+                    label = "Lens refraction",
+                    value = config.refraction,
+                    range = GlassStyleConfig.UNIT_RANGE,
+                    valueText = if (Build.VERSION.SDK_INT >= 33) "${(config.refraction * 100).roundToInt()}%" else "Android 13+",
+                    onValueChange = { onEvent(GlassEvent.Refraction(it)) },
+                )
+                GlassSlider(
                     label = "Edge sheen",
                     value = config.specularSheen,
                     range = GlassStyleConfig.UNIT_RANGE,
@@ -272,5 +279,5 @@ private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) 
 }
 
 object BuildInfo {
-    const val VERSION_LABEL = "0.4 (phase 4)"
+    const val VERSION_LABEL = "0.4.1"
 }

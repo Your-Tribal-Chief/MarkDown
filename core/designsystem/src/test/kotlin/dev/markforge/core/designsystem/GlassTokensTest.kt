@@ -52,4 +52,29 @@ class GlassTokensTest {
         assertEquals(0f, flat.tintMix, 0f)
         assertEquals(1f, flat.fillAlpha, 0f)
     }
+
+    @Test fun lensOnlyOnAndroid13PlusWithABackdrop() {
+        assertTrue(GlassTokens.resolve(glass, false, 33).useLens)
+        assertFalse(GlassTokens.resolve(glass, false, 32).useLens)
+        assertFalse(GlassTokens.resolve(glass, false, 34, hasBackdrop = false).useLens)
+        assertFalse(GlassTokens.resolve(glass.copy(refraction = 0f), false, 34).useLens)
+        assertFalse(GlassTokens.resolve(glass.copy(uiStyle = UiStyle.MATERIAL_YOU), false, 34).useLens)
+    }
+
+    @Test fun noBackdropMeansFrostedFallback() {
+        val t = GlassTokens.resolve(glass, true, 34, hasBackdrop = false)
+        assertFalse(t.useRealBlur)
+        assertTrue(t.fillAlpha >= GlassTokens.FALLBACK_MIN_FILL_DARK)
+    }
+
+    @Test fun refractionSliderIsMonotonicAndVibrancyBoosts() {
+        val r = listOf(0.1f, 0.5f, 1f).map { GlassTokens.resolve(glass.copy(refraction = it), false, 34).refractionDp }
+        assertEquals(r.sorted(), r)
+        assertTrue(GlassTokens.resolve(glass, false, 34).saturation > 1f)
+    }
+
+    @Test fun defaultGlassIsMostlyClearLikeIos() {
+        // iOS 26 "regular" glass lets most of the backdrop through.
+        assertTrue(GlassTokens.resolve(glass, false, 34).fillAlpha < 0.35f)
+    }
 }

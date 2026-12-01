@@ -103,10 +103,7 @@ fun ThemeStudioScreen(onBack: () -> Unit, viewModel: ThemeStudioViewModel = koin
     }
 
     Column(Modifier.fillMaxSize()) {
-        LiquidGlassTopBar(
-            title = "Theme Studio",
-            navigation = { IconButton(onClick = onBack) { Icon(MarkForgeIcons.Back, contentDescription = "Back") } },
-        )
+        LiquidGlassTopBar(title = "Theme Studio", onBack = onBack)
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().navigationBarsPadding().padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),

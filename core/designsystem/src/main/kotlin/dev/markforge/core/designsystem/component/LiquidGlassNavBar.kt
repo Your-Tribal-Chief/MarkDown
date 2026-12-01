@@ -57,17 +57,22 @@ fun LiquidGlassNavBar(
     val config = LocalGlassConfig.current
     val dark = LocalGlassIsDark.current
     val onSurface = MaterialTheme.colorScheme.onSurface
+    val tint = Color(config.tintArgb)
+    val selectedColor = when (config.uiStyle) {
+        UiStyle.LIQUID_GLASS -> if (dark) androidx.compose.ui.graphics.lerp(tint, Color.White, 0.15f) else tint
+        else -> MaterialTheme.colorScheme.primary
+    }
     val lensColor = when (config.uiStyle) {
-        UiStyle.LIQUID_GLASS -> Color(config.tintArgb).copy(alpha = if (dark) 0.30f else 0.24f)
+        UiStyle.LIQUID_GLASS -> Color.White.copy(alpha = if (dark) 0.14f else 0.62f)
         UiStyle.MATERIAL_YOU -> MaterialTheme.colorScheme.secondaryContainer
         UiStyle.MINIMAL_FLAT -> MaterialTheme.colorScheme.surfaceVariant
     }
     LiquidGlassSurface(
         modifier = modifier
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .padding(horizontal = 20.dp, vertical = 8.dp)
             .fillMaxWidth()
-            .height(66.dp),
+            .height(64.dp),
         shape = CircleShape,
         elevation = 18.dp,
         role = null,
@@ -86,13 +91,13 @@ fun LiquidGlassNavBar(
                     .fillMaxHeight()
                     .clip(CircleShape)
                     .background(lensColor)
-                    .border(1.dp, Color.White.copy(alpha = if (config.uiStyle == UiStyle.LIQUID_GLASS) 0.35f else 0f), CircleShape),
+                    .border(0.75.dp, Color.White.copy(alpha = if (config.uiStyle == UiStyle.LIQUID_GLASS) (if (dark) 0.22f else 0.8f) else 0f), CircleShape),
             )
             Row(Modifier.fillMaxSize().selectableGroup()) {
                 items.forEachIndexed { index, item ->
                     val selected = index == selectedIndex
                     val color by animateColorAsState(
-                        if (selected) onSurface else onSurface.copy(alpha = 0.58f),
+                        if (selected) selectedColor else onSurface.copy(alpha = 0.72f),
                         label = "navColor",
                     )
                     Column(

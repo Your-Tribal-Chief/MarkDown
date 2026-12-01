@@ -112,27 +112,17 @@ fun LatexProjectScreen(
         BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
             val wide = maxWidth >= 840.dp
             Column(Modifier.fillMaxSize()) {
-                LiquidGlassSurface(
-                    modifier = Modifier.statusBarsPadding().padding(horizontal = 10.dp, vertical = 6.dp).fillMaxWidth().height(56.dp),
-                    shape = RoundedCornerShape(28.dp),
-                    elevation = 8.dp,
-                    role = null,
-                ) {
-                    Row(Modifier.fillMaxSize().padding(start = 4.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onBack) { Icon(MarkForgeIcons.Back, contentDescription = "Back") }
-                        Column(Modifier.weight(1f)) {
-                            Text(projectName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                (state.openFile ?: "No file open") + if (state.dirty) " (editing)" else "",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                            )
-                        }
-                        IconButton(onClick = { filesOpen = true }) { Icon(MarkForgeIcons.FolderOpen, contentDescription = "Project files") }
+                // Over a solid editor background there is nothing to refract: frosted glass.
+                androidx.compose.runtime.CompositionLocalProvider(dev.markforge.core.designsystem.glass.LocalGlassBackdrop provides null) {
+                    dev.markforge.core.designsystem.component.LiquidGlassTopBar(
+                        title = projectName,
+                        subtitle = (state.openFile ?: "No file open") + if (state.dirty) " (editing)" else "",
+                        onBack = onBack,
+                    ) {
+                        dev.markforge.core.designsystem.component.GlassToolbarIcon(MarkForgeIcons.FolderOpen, "Project files", { filesOpen = true })
                         CompileButton(engine, state.compiling, onCompile = viewModel::compile)
                         Box {
-                            IconButton(onClick = { menu = true }) { Icon(MarkForgeIcons.More, contentDescription = "More options") }
+                            dev.markforge.core.designsystem.component.GlassToolbarIcon(MarkForgeIcons.More, "More options", { menu = true })
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                 DropdownMenuItem(text = { Text("Open PDF in reader") }, enabled = state.pdfPath != null, onClick = {
                                     menu = false
@@ -222,7 +212,9 @@ private fun CompileButton(engine: EngineStatus, compiling: Boolean, onCompile: (
     if (compiling) {
         Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp) }
     } else {
-        GlassPillButton("Compile", onCompile, prominent = true, enabled = engine is EngineStatus.Ready)
+        TextButton(onClick = onCompile, enabled = engine is EngineStatus.Ready) {
+            Text("Compile", fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 
