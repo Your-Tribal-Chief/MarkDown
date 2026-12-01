@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import dev.markforge.core.model.GlassStyleConfig
+import dev.markforge.core.model.PdfReadingConfig
 import dev.markforge.core.model.ReaderThemePresets
 import dev.markforge.core.model.ThemeCodec
 import kotlinx.coroutines.flow.Flow
@@ -32,6 +33,22 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
 
     val codeLineNumbers: Flow<Boolean> = prefs.map { it[LINE_NUMBERS] ?: false }.distinctUntilChanged()
 
+    val pdfReading: Flow<PdfReadingConfig> = prefs.map { p ->
+        p[PDF_READING]?.let { runCatching { ThemeCodec.json.decodeFromString(PdfReadingConfig.serializer(), it) }.getOrNull() }
+            ?: PdfReadingConfig()
+    }.distinctUntilChanged()
+
+    suspend fun updatePdfReading(transform: (PdfReadingConfig) -> PdfReadingConfig) {
+        store.edit { p ->
+            val current = p[PDF_READING]?.let { runCatching { ThemeCodec.json.decodeFromString(PdfReadingConfig.serializer(), it) }.getOrNull() }
+                ?: PdfReadingConfig()
+            val next = transform(current).let {
+                it.copy(customBackground = it.customBackground or 0xFF000000L, customText = it.customText or 0xFF000000L)
+            }
+            p[PDF_READING] = ThemeCodec.json.encodeToString(PdfReadingConfig.serializer(), next)
+        }
+    }
+
     suspend fun setCodeLineNumbers(on: Boolean) {
         store.edit { it[LINE_NUMBERS] = on }
     }
@@ -54,5 +71,6 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         val GLASS = stringPreferencesKey("glass_config_json")
         val READER_THEME = stringPreferencesKey("reader_theme_id")
         val LINE_NUMBERS = booleanPreferencesKey("code_line_numbers")
+        val PDF_READING = stringPreferencesKey("pdf_reading_json")
     }
 }

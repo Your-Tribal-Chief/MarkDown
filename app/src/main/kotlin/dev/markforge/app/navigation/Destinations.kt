@@ -33,6 +33,8 @@ object Routes {
     const val PREVIEW_PATTERN = "preview/{type}?uri={uri}"
     const val READER_PATTERN = "reader?uri={uri}"
     const val PASTE_PREVIEW = "paste/read"
+    const val PDF_READER_PATTERN = "pdfview?uri={uri}"
+    const val THEME_STUDIO = "settings/themes"
     const val ARG_TYPE = "type"
     const val ARG_URI = "uri"
 
@@ -42,9 +44,12 @@ object Routes {
 
     fun reader(uri: String): String = "reader?uri=" + enc(uri)
 
-    /** Markdown and plain text open in the formatted reader; LaTeX source and PDFs in the viewer. */
+    fun pdf(uri: String): String = "pdfview?uri=" + enc(uri)
+
+    /** Markdown and text open in the reader, PDFs in the PDF reader, LaTeX/BibTeX source in the source viewer. */
     fun forDocument(uri: String, type: DocumentType): String = when (type) {
         DocumentType.MARKDOWN, DocumentType.TEXT -> reader(uri)
+        DocumentType.PDF -> pdf(uri)
         else -> preview(uri, type)
     }
 

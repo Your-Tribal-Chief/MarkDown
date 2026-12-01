@@ -39,7 +39,7 @@ class NavigationTest {
     @Test fun markdownAndTextOpenInReaderOthersInViewer() {
         assertTrue(Routes.forDocument("content://a/1", DocumentType.MARKDOWN).startsWith("reader?uri="))
         assertTrue(Routes.forDocument("content://a/2", DocumentType.TEXT).startsWith("reader?uri="))
-        assertTrue(Routes.forDocument("content://a/3", DocumentType.PDF).startsWith("preview/PDF?uri="))
+        assertTrue(Routes.forDocument("content://a/3", DocumentType.PDF).startsWith("pdfview?uri="))
         assertTrue(Routes.forDocument("content://a/4", DocumentType.TEX).startsWith("preview/TEX?uri="))
     }
 
@@ -47,5 +47,12 @@ class NavigationTest {
         assertFalse(Routes.showsTabBar(Routes.READER_PATTERN))
         assertFalse(Routes.showsTabBar(Routes.PASTE_PREVIEW))
         assertTrue(Routes.showsTabBar("paste"))
+    }
+
+    @Test fun fullScreenRoutesNeverMatchATab() {
+        listOf(Routes.PDF_READER_PATTERN, Routes.pdf("content://x/1"), Routes.THEME_STUDIO).forEach {
+            assertNull(it, TopLevelDestination.fromRoute(it))
+            assertFalse(Routes.showsTabBar(it))
+        }
     }
 }

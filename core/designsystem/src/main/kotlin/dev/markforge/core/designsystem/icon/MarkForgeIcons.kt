@@ -141,4 +141,36 @@ object MarkForgeIcons {
             circle(15.5f, 8.5f, 1f)
         }
     }
+
+    val Grid: ImageVector by lazy {
+        line("Grid") {
+            rect(4f, 4f, 10.5f, 10.5f)
+            rect(13.5f, 4f, 20f, 10.5f)
+            rect(4f, 13.5f, 10.5f, 20f)
+            rect(13.5f, 13.5f, 20f, 20f)
+        }
+    }
+
+    val Share: ImageVector by lazy {
+        line("Share") {
+            moveTo(12f, 15f); lineTo(12f, 3.5f)
+            moveTo(7.5f, 8f); lineTo(12f, 3.5f); lineTo(16.5f, 8f)
+            moveTo(5f, 12f); lineTo(5f, 20f); lineTo(19f, 20f); lineTo(19f, 12f)
+        }
+    }
+
+    val Pages: ImageVector by lazy {
+        line("Pages") {
+            rect(7f, 3f, 17f, 10f)
+            rect(7f, 14f, 17f, 21f)
+        }
+    }
+
+    val Swipe: ImageVector by lazy {
+        line("Swipe") {
+            rect(8f, 5f, 16f, 19f)
+            moveTo(4.5f, 9f); lineTo(2.5f, 12f); lineTo(4.5f, 15f)
+            moveTo(19.5f, 9f); lineTo(21.5f, 12f); lineTo(19.5f, 15f)
+        }
+    }
 }

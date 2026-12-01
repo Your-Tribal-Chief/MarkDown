@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,7 +22,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.markforge.core.data.util.StorageStats
 import dev.markforge.core.designsystem.component.GlassPillButton
+import dev.markforge.core.designsystem.component.PdfThemeTile
+import dev.markforge.core.designsystem.icon.MarkForgeIcons
 import dev.markforge.core.designsystem.component.GlassSlider
 import dev.markforge.core.designsystem.component.LargeTitle
 import dev.markforge.core.designsystem.component.LiquidGlassCard
@@ -31,16 +35,85 @@ import dev.markforge.core.designsystem.theme.LocalGlassConfig
 import dev.markforge.core.model.BackdropMode
 import dev.markforge.core.model.DarkModePreference
 import dev.markforge.core.model.GlassStyleConfig
+import dev.markforge.core.model.PdfThemeMode
 import dev.markforge.core.model.UiStyle
 import org.koin.androidx.compose.koinViewModel
 import kotlin.math.roundToInt
 
 @Composable
-fun SettingsScreen(contentPadding: PaddingValues, viewModel: SettingsViewModel = koinViewModel()) {
+fun SettingsScreen(
+    contentPadding: PaddingValues,
+    onOpenThemeStudio: () -> Unit,
+    viewModel: SettingsViewModel = koinViewModel(),
+) {
     val config by viewModel.config.collectAsStateWithLifecycle()
+    val pdf by viewModel.pdf.collectAsStateWithLifecycle()
+    val themeName by viewModel.readerThemeName.collectAsStateWithLifecycle()
+    val storage by viewModel.storage.collectAsStateWithLifecycle()
     // Glass on this screen follows the sliders immediately; the rest of the app follows once saved.
     CompositionLocalProvider(LocalGlassConfig provides config) {
-        SettingsContent(config, contentPadding, viewModel::onEvent)
+        SettingsContent(
+            config = config,
+            contentPadding = contentPadding,
+            onEvent = viewModel::onEvent,
+            extra = {
+                Section("Reading") {
+                    Text("Markdown theme", style = MaterialTheme.typography.titleSmall)
+                    Text(themeName, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(12.dp))
+                    GlassPillButton("Open Theme Studio", onOpenThemeStudio, icon = MarkForgeIcons.Palette, prominent = true)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Fonts (including বাংলা), size, spacing, width and every color, with a live preview.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Section("PDF") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PdfThemeMode.entries.forEach { mode ->
+                            PdfThemeTile(pdf.copy(mode = mode), selected = pdf.mode == mode, onClick = { viewModel.setPdfMode(mode) }, modifier = Modifier.weight(1f))
+                        }
+                    }
+                    if (pdf.mode == PdfThemeMode.CUSTOM) {
+                        Spacer(Modifier.height(14.dp))
+                        Text("Page color", style = MaterialTheme.typography.titleSmall)
+                        Spacer(Modifier.height(8.dp))
+                        TintSwatchRow(PDF_BACKGROUNDS, pdf.customBackground, { viewModel.setPdfColors(background = it) })
+                        Spacer(Modifier.height(12.dp))
+                        Text("Text color", style = MaterialTheme.typography.titleSmall)
+                        Spacer(Modifier.height(8.dp))
+                        TintSwatchRow(PDF_TEXTS, pdf.customText, { viewModel.setPdfColors(text = it) })
+                    }
+                }
+                Section("Storage") {
+                    val s = storage
+                    if (s != null) {
+                        StorageRow("Saved notes", "${s.notes} – ${StorageStats.format(s.notesBytes)}")
+                        StorageRow("Temporary files", StorageStats.format(s.cacheBytes))
+                        Spacer(Modifier.height(10.dp))
+                        GlassPillButton("Clear temporary files", viewModel::clearCache, enabled = s.cacheBytes > 0)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Your Quick Paste draft is kept. Opened files are never copied, so they use no space here.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            },
+        )
+    }
+}
+
+private val PDF_BACKGROUNDS = listOf(0xFF1F2A24L, 0xFF1B2433L, 0xFF2B2118L, 0xFF000000L, 0xFFEDF3E8L, 0xFFFFF7E6L)
+private val PDF_TEXTS = listOf(0xFFE6EFE0L, 0xFFDCE6F5L, 0xFFF1DFC4L, 0xFF9EF0A8L, 0xFF1F2A1CL, 0xFF3A2A12L)
+
+@Composable
+private fun StorageRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -49,6 +122,7 @@ internal fun SettingsContent(
     config: GlassStyleConfig,
     contentPadding: PaddingValues,
     onEvent: (GlassEvent) -> Unit,
+    extra: @Composable () -> Unit = {},
 ) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().padding(contentPadding),
@@ -147,6 +221,8 @@ internal fun SettingsContent(
             }
         }
 
+        extra()
+
         GlassPillButton(
             text = "Reset appearance",
             onClick = { onEvent(GlassEvent.Reset) },
@@ -176,5 +252,5 @@ private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) 
 }
 
 object BuildInfo {
-    const val VERSION_LABEL = "0.1 (phase 1)"
+    const val VERSION_LABEL = "0.3 (phase 3)"
 }

@@ -48,7 +48,9 @@ import dev.markforge.feature.markdown.paste.PasteScreen
 import dev.markforge.feature.markdown.reader.ReaderScreen
 import dev.markforge.feature.markdown.reader.ReaderSource
 import dev.markforge.feature.pdf.PdfHomeScreen
+import dev.markforge.feature.pdf.reader.PdfReaderScreen
 import dev.markforge.feature.settings.SettingsScreen
+import dev.markforge.feature.settings.studio.ThemeStudioScreen
 
 private val OPENABLE_TYPES = arrayOf(
     "text/markdown", "text/x-markdown", "text/plain", "application/x-tex", "text/x-tex",
@@ -116,9 +118,22 @@ fun MarkForgeRoot(appViewModel: AppViewModel) {
                         }
                         composable(TopLevelDestination.LATEX.route) { LatexHomeScreen(TabBarClearance) }
                         composable(TopLevelDestination.PDF.route) {
-                            PdfHomeScreen(TabBarClearance, onOpenPdf = { pickFile.launch(arrayOf("application/pdf")) })
+                            PdfHomeScreen(
+                                TabBarClearance,
+                                onOpenPdf = { pickFile.launch(arrayOf("application/pdf")) },
+                                onOpenRecent = { nav.navigate(Routes.pdf(it.uri)) },
+                            )
                         }
-                        composable(TopLevelDestination.SETTINGS.route) { SettingsScreen(TabBarClearance) }
+                        composable(TopLevelDestination.SETTINGS.route) {
+                            SettingsScreen(TabBarClearance, onOpenThemeStudio = { nav.navigate(Routes.THEME_STUDIO) })
+                        }
+                        composable(Routes.THEME_STUDIO) { ThemeStudioScreen(onBack = { nav.popBackStack() }) }
+                        composable(
+                            Routes.PDF_READER_PATTERN,
+                            arguments = listOf(navArgument(Routes.ARG_URI) { type = NavType.StringType; defaultValue = "" }),
+                        ) { entry ->
+                            PdfReaderScreen(entry.arguments?.getString(Routes.ARG_URI).orEmpty(), onBack = { nav.popBackStack() })
+                        }
                         composable(
                             Routes.PREVIEW_PATTERN,
                             arguments = listOf(

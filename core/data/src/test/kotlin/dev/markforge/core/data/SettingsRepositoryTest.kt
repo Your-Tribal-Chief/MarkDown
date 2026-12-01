@@ -3,6 +3,9 @@ package dev.markforge.core.data
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import dev.markforge.core.data.repo.SettingsRepository
 import dev.markforge.core.model.GlassStyleConfig
+import dev.markforge.core.model.PdfPagingMode
+import dev.markforge.core.model.PdfReadingConfig
+import dev.markforge.core.model.PdfThemeMode
 import dev.markforge.core.model.UiStyle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,5 +58,15 @@ class SettingsRepositoryTest {
         assertEquals(false, repo.codeLineNumbers.first())
         repo.setCodeLineNumbers(true)
         assertEquals(true, repo.codeLineNumbers.first())
+    }
+
+    @Test fun pdfReadingConfigPersistsAndForcesOpaqueColors() = runBlocking {
+        val repo = repo()
+        assertEquals(PdfReadingConfig(), repo.pdfReading.first())
+        repo.updatePdfReading { it.copy(mode = PdfThemeMode.CUSTOM, customBackground = 0x00112233L, paging = PdfPagingMode.HORIZONTAL) }
+        val c = repo.pdfReading.first()
+        assertEquals(PdfThemeMode.CUSTOM, c.mode)
+        assertEquals(PdfPagingMode.HORIZONTAL, c.paging)
+        assertEquals(0xFF112233L, c.customBackground)
     }
 }

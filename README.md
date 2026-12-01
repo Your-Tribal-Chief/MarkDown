@@ -2,7 +2,7 @@
 
 An offline Android reader and studio for Markdown, LLM output, LaTeX and PDF, with an iOS 26–style Liquid Glass interface.
 
-> **Status: Phase 2 of 4.** Phase 1 (shell, Liquid Glass design system, data layer, file opening) and Phase 2 (Markdown reader and Quick Paste) are in. The full PDF reader and the LaTeX studio are not in the app yet; see *Roadmap*.
+> **Status: Phase 3 of 4.** The shell and Liquid Glass design system, the Markdown reader and Quick Paste, the PDF reader and the Theme Studio are in. The LaTeX studio (Phase 4) is not in the app yet; see *Roadmap*.
 
 The debug APK is built by GitHub Actions on every push: open the latest run under **Actions → build** and download the `MarkForge-debug-apk` artifact.
 
@@ -14,7 +14,11 @@ The debug APK is built by GitHub Actions on every push: open the latest run unde
 - **Markdown reader** (fully offline): CommonMark + GFM via markdown-it (tables that scroll sideways, task lists, footnotes, `> [!NOTE]`/`[!TIP]`/`[!IMPORTANT]`/`[!WARNING]`/`[!CAUTION]` callouts), highlight.js code blocks with a language label, Copy button and optional line numbers, **MathJax 3.2.2** (SVG output) and **Mermaid 11** diagrams, a contents sheet, find-in-document, reading progress, reading-theme switcher, and Export as PDF through Android's print dialog. Raw HTML in Markdown is allowed but scripts, event handlers and `javascript:` links are stripped.
 - **LLM math handling**: before Markdown parsing, `MathNormalizer` lifts out `$…$`, `$$…$$`, `\(…\)`, `\[…\]` and bare `\begin{align}`-style environments, so `_`, `\\` and `|` inside formulas are never mangled. `$` inside fenced code or inline code is never treated as math, and prices like "$5 and $10" stay text (Pandoc's rules).
 - **Quick Paste**: paste box with *Paste from clipboard* and *Clear*; *Preview* opens the reader in temporary mode (the draft lives only in the app's cache until you clear it); from there *Save* writes a `.md` to the in-app library, or *Export .md to a folder* writes anywhere through the system file picker. Text shared to MarkForge from another app lands in the paste box.
-- **Viewers**: LaTeX/BibTeX source as plain text, PDFs as rendered pages (the full PDF reader is Phase 3).
+- **PDF reader**: Android `PdfRenderer` with continuous vertical scroll or sideways page swiping, pinch and double-tap zoom (1–5×, re-rendered sharp after each pinch), a page scrubber, thumbnail strip, go-to-page and sharing. Bitmaps are capped at 10 MP per page and kept in a heap-sized LRU cache. Password-protected PDFs show a clear message instead of crashing.
+- **PDF reading themes**: Original, Warm paper, Dark (a *smart* invert that rotates hue back so red figures stay red), Night (black and warm white, about 17:1 contrast) and Custom (any page and text colors), all as color matrices tested in pure Kotlin.
+- **Theme Studio** (Settings → Reading): edit font (Sans, Serif, Editorial, Mono, বাংলা), size, line height, paragraph spacing, text width, margins, all five colors (swatches or hex) and the code theme, with a live preview and contrast warnings; save as a new theme or update your own. Presets are never overwritten.
+- **Storage** (Settings): saved-note and temporary-file sizes, and a cleanup that keeps your paste draft.
+- **LaTeX source viewer**: `.tex`/`.bib` files open as monospace text until the LaTeX studio lands.
 - **Fonts bundled**: Noto Sans, Noto Serif, Noto Sans Bengali, JetBrains Mono.
 - **Reading themes defined**: 8 presets (Liquid Glass Light/Dark, Warm Paper, AMOLED Midnight, Nord, Academic Serif, GitHub Clean, Dracula), contrast-tested against WCAG (body text ≥ 7:1, links and headings ≥ 4.5:1). The reader that uses them arrives in Phase 2.
 
@@ -24,7 +28,7 @@ The debug APK is built by GitHub Actions on every push: open the latest run unde
 |---|---|
 | 1 ✅ | Gradle modules, CI, data layer, Liquid Glass design system + customizer, app shell, intent routing |
 | 2 ✅ | Markdown reader: CommonMark + GFM, offline MathJax 3 (incl. `\[…\]` / `\(…\)` LLM delimiters), Highlight.js, Mermaid, TOC, search, export to PDF; Quick Paste with temporary read mode and Save as `.md` |
-| 3 | Full PDF reader (zoom, thumbnails, page jump, Sepia/Dark/Night/custom color matrices); reader Theme Studio |
+| 3 ✅ | Full PDF reader (zoom, thumbnails, page jump, Sepia/Dark/Night/custom color matrices); reader Theme Studio |
 | 4 | LaTeX studio: projects, templates, image import, editor with snippets, and an **on-device pdfTeX engine compiled to WebAssembly**, with the TeX package set **bundled inside the APK** so compiling works offline from first launch. Multi-pass + BibTeX, log parsing with tap-to-jump errors |
 
 ## Architecture
