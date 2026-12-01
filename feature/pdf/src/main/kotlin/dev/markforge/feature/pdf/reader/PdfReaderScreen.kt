@@ -362,7 +362,8 @@ private fun VerticalPages(
             },
     ) {
 
-        val pageWidth: Dp = maxWidth * zoom - 16.dp
+        val contentWidth: Dp = maxWidth * zoom
+        val pageWidth: Dp = contentWidth - 16.dp
         Box(
             Modifier
                 .fillMaxSize()
@@ -378,7 +379,7 @@ private fun VerticalPages(
         ) {
             LazyColumn(
                 state = list,
-                modifier = Modifier.width(maxWidth * zoom).fillMaxHeight(),
+                modifier = Modifier.width(contentWidth).fillMaxHeight(),
                 contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = top, bottom = bottom),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
