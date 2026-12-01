@@ -60,6 +60,19 @@ class TexEngine(private val appContext: Context) {
     private val _progress = MutableStateFlow<String?>(null)
     val progress: StateFlow<String?> = _progress.asStateFlow()
 
+    /** Last lines the engine printed (JS console, loader progress, errors), for diagnostics. */
+    private val recent = ArrayDeque<String>()
+
+    fun recentLog(): List<String> = synchronized(recent) { recent.toList() }
+
+    private fun note(line: String) {
+        android.util.Log.i(TAG, line)
+        synchronized(recent) {
+            recent.addLast(line.take(300))
+            while (recent.size > 80) recent.removeFirst()
+        }
+    }
+
     private var webView: WebView? = null
     @Volatile private var projectDir: File? = null
     private val jobs = AtomicInteger(0)
@@ -94,13 +107,29 @@ class TexEngine(private val appContext: Context) {
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                     loader.shouldInterceptRequest(request.url) ?: WebResourceResponse("text/plain", "utf-8", 404, "Not found", emptyMap(), null)
 
+                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+                    note("load error ${error.errorCode} ${error.description} for ${request.url}")
+                }
+
+                override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                    note("HTTP ${response.statusCode} for ${request.url}")
+                }
+
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    note("renderer gone (crash=${detail.didCrash()})")
                     // Usually the system reclaiming memory from a very large compile.
                     teardown("The TeX engine was stopped by Android (low memory). Close other apps and compile again.")
                     return true
                 }
             }
+            wv.webChromeClient = object : android.webkit.WebChromeClient() {
+                override fun onConsoleMessage(message: android.webkit.ConsoleMessage): Boolean {
+                    note("console ${message.messageLevel()}: ${message.message()} (${message.sourceId().substringAfterLast('/')}:${message.lineNumber()})")
+                    return true
+                }
+            }
             webView = wv
+            note("engine WebView created, loading engine.html")
             _status.value = EngineStatus.Loading
             _progress.value = "Loading TeX Live into memory"
             wv.loadUrl("https://appassets.androidplatform.net/assets/tex/engine.html")
@@ -196,17 +225,20 @@ class TexEngine(private val appContext: Context) {
     private inner class Bridge {
         @JavascriptInterface
         fun onReady() {
+            note("engine ready")
             _status.value = EngineStatus.Ready
             _progress.value = null
         }
 
         @JavascriptInterface
         fun onFailed(message: String) {
+            note("engine failed: $message")
             _status.value = EngineStatus.Failed("The TeX engine couldn't start: $message")
         }
 
         @JavascriptInterface
         fun onPrint(message: String) {
+            note("tex: $message")
             if (pending == null) return
             Regex("pass (\\d+)").find(message)?.let { _progress.value = "Running pdfLaTeX, pass ${it.groupValues[1]}" }
             if (message.startsWith("retrying")) _progress.value = "Loading more TeX packages"
@@ -249,6 +281,8 @@ class TexEngine(private val appContext: Context) {
     }
 
     companion object {
+        const val TAG = "MarkForgeTex"
+
         fun mimeOf(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
             "wasm" -> "application/wasm"
             "js" -> "text/javascript"

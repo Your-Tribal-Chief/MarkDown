@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -36,6 +37,25 @@ class ScreenshotTour {
         TestStorage().openOutputFile("screens/$name.png").use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    /** Like waitUntil, but on timeout reports what the app was showing and what the TeX engine said. */
+    private fun waitOrExplain(timeoutMs: Long, condition: () -> Boolean) {
+        try {
+            compose.waitUntil(timeoutMs, condition)
+        } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+            val engine = org.koin.core.context.GlobalContext.get().get<dev.markforge.feature.latex.engine.TexEngine>()
+            val screen = compose.onAllNodes(androidx.compose.ui.test.hasText("", substring = true), useUnmergedTree = true)
+                .fetchSemanticsNodes().mapNotNull { n ->
+                    n.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text)?.joinToString(" ")
+                }.distinct().take(40)
+            throw AssertionError(
+                "Timed out. Engine status=${engine.status.value}, progress=${engine.progress.value}\n" +
+                    "Engine log:\n" + engine.recentLog().takeLast(40).joinToString("\n") +
+                    "\nOn screen: " + screen.joinToString(" | "),
+                e,
+            )
+        }
+    }
+
     private fun tab(label: String) = compose.onNode(hasText(label) and hasClickAction()).performClick()
 
     private fun back() = compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
@@ -59,10 +79,10 @@ class ScreenshotTour {
         tab("LaTeX")
         compose.onNodeWithText("New project").performClick()
         compose.onNodeWithText("Create").performClick()
-        compose.waitUntil(300_000) { compose.onAllNodes(hasText("Compile") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
+        waitOrExplain(300_000) { compose.onAllNodes(hasText("Compile") and hasClickAction() and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         shot("06_latex_editor")
-        compose.onNode(hasText("Compile") and hasClickAction()).performClick()
-        compose.waitUntil(300_000) { compose.onAllNodes(hasText("PDF ready", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasText("Compile") and hasClickAction() and isEnabled()).performClick()
+        waitOrExplain(300_000) { compose.onAllNodes(hasText("PDF ready", substring = true)).fetchSemanticsNodes().isNotEmpty() }
         shot("07_latex_compiled_pdf", settleMs = 2500)
         back()
 

@@ -3,6 +3,7 @@ package dev.markforge.app
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -24,6 +25,25 @@ import java.io.File
 class DeviceEndToEndTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
+    /** Like waitUntil, but on timeout reports what the app was showing and what the TeX engine said. */
+    private fun waitOrExplain(timeoutMs: Long, condition: () -> Boolean) {
+        try {
+            compose.waitUntil(timeoutMs, condition)
+        } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+            val engine = org.koin.core.context.GlobalContext.get().get<dev.markforge.feature.latex.engine.TexEngine>()
+            val screen = compose.onAllNodes(androidx.compose.ui.test.hasText("", substring = true), useUnmergedTree = true)
+                .fetchSemanticsNodes().mapNotNull { n ->
+                    n.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text)?.joinToString(" ")
+                }.distinct().take(40)
+            throw AssertionError(
+                "Timed out. Engine status=${engine.status.value}, progress=${engine.progress.value}\n" +
+                    "Engine log:\n" + engine.recentLog().takeLast(40).joinToString("\n") +
+                    "\nOn screen: " + screen.joinToString(" | "),
+                e,
+            )
+        }
+    }
+
     private fun tab(label: String) = compose.onNode(hasText(label) and hasClickAction()).performClick()
 
     @Test fun everyTabOpensWithoutCrashing() {
@@ -40,11 +60,11 @@ class DeviceEndToEndTest {
         compose.onNodeWithText("Create").performClick()
 
         // The engine loads TeX Live into the WebView; Compile becomes clickable once it's ready.
-        compose.waitUntil(timeoutMillis = 300_000) {
-            compose.onAllNodes(hasText("Compile") and hasClickAction()).fetchSemanticsNodes().isNotEmpty()
+        waitOrExplain(300_000) {
+            compose.onAllNodes(hasText("Compile") and hasClickAction() and isEnabled()).fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNode(hasText("Compile") and hasClickAction()).performClick()
-        compose.waitUntil(timeoutMillis = 300_000) {
+        compose.onNode(hasText("Compile") and hasClickAction() and isEnabled()).performClick()
+        waitOrExplain(300_000) {
             compose.onAllNodes(hasText("PDF ready", substring = true)).fetchSemanticsNodes().isNotEmpty() ||
                 compose.onAllNodes(hasText("error", substring = true) and hasClickAction()).fetchSemanticsNodes().isNotEmpty()
         }
