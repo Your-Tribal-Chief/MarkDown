@@ -69,6 +69,9 @@ class DeviceEndToEndTest {
                 compose.onAllNodes(hasText("error", substring = true) and hasClickAction()).fetchSemanticsNodes().isNotEmpty()
         }
 
+        // The compiled PDF must actually show in the preview pane.
+        waitOrExplain(60_000) { compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("Page 1")).fetchSemanticsNodes().isNotEmpty() }
+
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
         val pdf = File(ctx.filesDir, "latex_projects").walkTopDown().firstOrNull { it.name == "main.pdf" }
         val log = File(ctx.filesDir, "latex_projects").walkTopDown().firstOrNull { it.name == "main.log" }?.readText().orEmpty()

@@ -8,6 +8,8 @@ import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.hasContentDescription
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.services.storage.TestStorage
@@ -67,7 +69,8 @@ class ScreenshotTour {
         val session = GlobalContext.get().get<PasteSession>()
         compose.runOnUiThread { session.dispatch(PasteAction.TextChanged(SAMPLE)) }
         shot("02_quick_paste")
-        compose.onNode(hasText("Preview") and hasClickAction()).performClick()
+        compose.onNode(hasText("Preview") and hasClickAction()).performScrollTo().performClick()
+        waitOrExplain(30_000) { compose.onAllNodes(hasText("Temporary, not saved")).fetchSemanticsNodes().isNotEmpty() }
         shot("03_reader_bare_math", settleMs = 9000) // WebView + MathJax
         back()
 
@@ -83,6 +86,7 @@ class ScreenshotTour {
         shot("06_latex_editor")
         compose.onNode(hasText("Compile") and hasClickAction() and isEnabled()).performClick()
         waitOrExplain(300_000) { compose.onAllNodes(hasText("PDF ready", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        waitOrExplain(60_000) { compose.onAllNodes(hasContentDescription("Page 1")).fetchSemanticsNodes().isNotEmpty() }
         shot("07_latex_compiled_pdf", settleMs = 2500)
         back()
 
@@ -91,7 +95,7 @@ class ScreenshotTour {
         tab("Library")
         shot("08_library_dark", settleMs = 2000)
         tab("Paste")
-        compose.onNode(hasText("Preview") and hasClickAction()).performClick()
+        compose.onNode(hasText("Preview") and hasClickAction()).performScrollTo().performClick()
         shot("09_reader_dark", settleMs = 9000)
     }
 
