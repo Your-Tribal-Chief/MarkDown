@@ -92,7 +92,7 @@ fun SettingsScreen(
                     Spacer(Modifier.height(4.dp))
                     Text(
                         "Compiled to WebAssembly (BusyTeX) and bundled inside the app with the TeX Live base, " +
-                            "recommended, extra, science and font packages, plus PGF/TikZ 3.1.10. It runs on this phone\u2019s CPU " +
+                            "recommended, extra, science and font packages (trimmed to what pdfLaTeX uses), plus PGF/TikZ 3.1.10. It runs on this phone\u2019s CPU " +
                             "and never uses the internet. Packages that aren\u2019t bundled can be added per project: import the " +
                             ".sty or .cls file into the project folder.",
                         style = MaterialTheme.typography.bodySmall,
@@ -279,5 +279,5 @@ private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) 
 }
 
 object BuildInfo {
-    const val VERSION_LABEL = "0.4.2"
+    const val VERSION_LABEL = "0.5.0"
 }

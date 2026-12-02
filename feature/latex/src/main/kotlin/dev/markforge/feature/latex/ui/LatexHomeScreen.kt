@@ -62,6 +62,10 @@ fun LatexHomeScreen(
     var renaming by remember { mutableStateOf<LatexProject?>(null) }
     var deleting by remember { mutableStateOf<LatexProject?>(null) }
     var exporting by remember { mutableStateOf<LatexProject?>(null) }
+    val importing by viewModel.importing.collectAsStateWithLifecycle()
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) viewModel.importFolder(uri, onOpenProject)
+    }
     val exportZip = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         val p = exporting
         if (uri != null && p != null) viewModel.exportZip(p, uri)
@@ -84,7 +88,18 @@ fun LatexHomeScreen(
         item {
             LargeTitle("LaTeX", subtitle = "Write and compile to PDF on this phone. No internet or server needed.")
             Spacer(Modifier.height(16.dp))
-            GlassPillButton("New project", { creating = true }, icon = MarkForgeIcons.Add, prominent = true, modifier = Modifier.padding(horizontal = 16.dp))
+            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassPillButton("New project", { creating = true }, icon = MarkForgeIcons.Add, prominent = true)
+                GlassPillButton("Import folder", { pickFolder.launch(null) }, icon = MarkForgeIcons.FolderOpen, enabled = !importing)
+            }
+            if (importing) {
+                Text(
+                    "Copying the folder into MarkForge…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp),
+                )
+            }
             message?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp))
             }
@@ -96,7 +111,8 @@ fun LatexHomeScreen(
                     Text("No projects yet", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Start from a template: an article, a two-column paper, a math assignment, Beamer slides or a CV. " +
+                        "Start from a template (article, two-column paper, math assignment, Beamer slides or CV), or import " +
+                            "a folder that already has your .tex files, for example a project downloaded from Overleaf. " +
                             "The first compile loads TeX Live into memory and takes a little longer.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

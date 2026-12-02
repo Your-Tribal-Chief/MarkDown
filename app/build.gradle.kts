@@ -12,8 +12,8 @@ android {
         applicationId = "dev.markforge.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.4.2"
+        versionCode = 7
+        versionName = "0.5.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Each instrumented test gets a fresh app (no leftover projects or crash reports).
         testInstrumentationRunnerArguments["clearPackageData"] = "true"
@@ -21,10 +21,39 @@ android {
         testInstrumentationRunnerArguments["useTestStorageService"] = "true"
     }
 
+    signingConfigs {
+        create("ci") {
+            // A private key from CI secrets when configured, else the public test key (app/signing/README.md).
+            val b64 = System.getenv("MARKFORGE_KEYSTORE_B64")
+            if (!b64.isNullOrBlank()) {
+                val file = layout.buildDirectory.file("signing/release.jks").get().asFile
+                file.parentFile.mkdirs()
+                file.writeBytes(java.util.Base64.getMimeDecoder().decode(b64))
+                storeFile = file
+                storePassword = System.getenv("MARKFORGE_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("MARKFORGE_KEY_ALIAS")
+                keyPassword = System.getenv("MARKFORGE_KEY_PASSWORD")
+            } else {
+                storeFile = file("signing/markforge-test.jks")
+                storePassword = "markforge-test"
+                keyAlias = "markforge"
+                keyPassword = "markforge-test"
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            // Installs next to the release build instead of replacing it.
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
         release {
-            isMinifyEnabled = false
+            // R8 removes unused code from the app and its libraries (about 12 MB -> 3 MB of code).
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.getByName("ci")
         }
     }
     compileOptions {

@@ -368,22 +368,61 @@ private fun DiagnosticRow(d: CompileError, mainFile: String?, onJump: (CompileEr
     }
 }
 
+/** Where new and imported files go: "" is the project root, otherwise a folder path like "sections". */
+private fun folderLabel(folder: String) = if (folder.isEmpty()) "project root" else "$folder/"
+
 @Composable
 private fun FilesSheet(state: ProjectUiState, viewModel: LatexProjectViewModel, onOpened: () -> Unit) {
-    var newFile by remember { mutableStateOf(false) }
-    var newFolder by remember { mutableStateOf(false) }
+    // The folder new files, new folders and imports go into. Tap a folder to choose it.
+    var target by remember { mutableStateOf("") }
+    var newFileIn by remember { mutableStateOf<String?>(null) }
+    var newFolderIn by remember { mutableStateOf<String?>(null) }
     var renaming by remember { mutableStateOf<LatexFile?>(null) }
     var deleting by remember { mutableStateOf<LatexFile?>(null) }
-    val importImage = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(viewModel::importImage) }
-    val importFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(viewModel::importFile) }
+    // System pickers return asynchronously, so remember which folder each one was opened for.
+    var pickFor by remember { mutableStateOf("") }
+    val importImage = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { viewModel.importImage(it, pickFor.ifEmpty { "images" }) }
+    }
+    val importFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        viewModel.importFiles(uris, pickFor)
+    }
+    val importFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        uri?.let { viewModel.importFolder(it, pickFor) }
+    }
+    val folders = remember(state.files) { state.files.filter { it.isDirectory }.map { it.relativePath }.toSet() }
+    if (target.isNotEmpty() && target !in folders) target = ""
+
+    fun newFile(folder: String) { newFileIn = folder }
+    fun newFolder(folder: String) { newFolderIn = folder }
+    fun pickImage(folder: String) { pickFor = folder; importImage.launch(arrayOf("image/png", "image/jpeg", "image/webp", "application/pdf")) }
+    fun pickFiles(folder: String) { pickFor = folder; importFiles.launch(arrayOf("*/*")) }
+    fun pickFolder(folder: String) { pickFor = folder; importFolder.launch(null) }
 
     Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
         Text("Files", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
+        Row(Modifier.padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Adding to: ${folderLabel(target)}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f),
+            )
+            if (target.isNotEmpty()) TextButton(onClick = { target = "" }) { Text("Use root") }
+        }
         LazyRow(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            item { GlassPillButton("New file", { newFile = true }, icon = MarkForgeIcons.Add) }
-            item { GlassPillButton("New folder", { newFolder = true }, icon = MarkForgeIcons.FolderOpen) }
-            item { GlassPillButton("Add image", { importImage.launch(arrayOf("image/png", "image/jpeg", "image/webp", "application/pdf")) }) }
-            item { GlassPillButton("Import file", { importFile.launch(arrayOf("*/*")) }) }
+            item { GlassPillButton("New file", { newFile(target) }, icon = MarkForgeIcons.Add) }
+            item { GlassPillButton("New folder", { newFolder(target) }, icon = MarkForgeIcons.FolderOpen) }
+            item { GlassPillButton("Import files", { pickFiles(target) }) }
+            item { GlassPillButton("Import folder", { pickFolder(target) }) }
+            item { GlassPillButton("Add image", { pickImage(target) }) }
+        }
+        state.busy?.let {
+            Row(Modifier.padding(horizontal = 24.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(10.dp))
+                Text(it, style = MaterialTheme.typography.bodySmall)
+            }
         }
         LazyColumn(Modifier.heightIn(max = 520.dp)) {
             items(state.files, key = { it.relativePath }) { f ->
@@ -391,9 +430,10 @@ private fun FilesSheet(state: ProjectUiState, viewModel: LatexProjectViewModel, 
                     file = f,
                     isMain = f.relativePath == state.project?.mainFile,
                     isOpen = f.relativePath == state.openFile,
+                    isTarget = f.isDirectory && f.relativePath == target,
                     onClick = {
                         when {
-                            f.isDirectory -> Unit
+                            f.isDirectory -> target = if (target == f.relativePath) "" else f.relativePath
                             f.kind == LatexFileKind.IMAGE || f.kind == LatexFileKind.PDF -> viewModel.insertGraphics(f.relativePath).also { onOpened() }
                             else -> viewModel.open(f.relativePath).also { onOpened() }
                         }
@@ -401,27 +441,34 @@ private fun FilesSheet(state: ProjectUiState, viewModel: LatexProjectViewModel, 
                     onSetMain = { viewModel.setMain(f.relativePath) },
                     onRename = { renaming = f },
                     onDelete = { deleting = f },
+                    onNewFileHere = { newFile(f.relativePath) },
+                    onNewFolderHere = { newFolder(f.relativePath) },
+                    onImportFilesHere = { pickFiles(f.relativePath) },
+                    onImportFolderHere = { pickFolder(f.relativePath) },
+                    onAddImageHere = { pickImage(f.relativePath) },
                 )
             }
         }
         Text(
-            "Tap an image to insert \\includegraphics for it. WebP images are converted to PNG, because pdfTeX can't read WebP.",
+            "Tap a folder to add files to it, or use its \u22ee menu. Tap an image to insert \\includegraphics for it. " +
+                "WebP images are converted to PNG, because pdfTeX can't read WebP.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
         )
     }
 
-    if (newFile) {
-        NameDialog("New file", "chapter.tex", "Name (.tex, .bib, .sty, .cls)", "Create", onDismiss = { newFile = false }) {
-            newFile = false
-            viewModel.createFile(it)
+    newFileIn?.let { folder ->
+        NameDialog("New file in ${folderLabel(folder)}", "chapter.tex", "Name (.tex, .bib, .sty, .cls)", "Create", onDismiss = { newFileIn = null }) {
+            newFileIn = null
+            viewModel.createFile(folder, it)
         }
     }
-    if (newFolder) {
-        NameDialog("New folder", "sections", "Folder name", "Create", onDismiss = { newFolder = false }) {
-            newFolder = false
-            viewModel.createFolder(it)
+    newFolderIn?.let { folder ->
+        NameDialog("New folder in ${folderLabel(folder)}", "sections", "Folder name", "Create", onDismiss = { newFolderIn = null }) {
+            newFolderIn = null
+            viewModel.createFolder(folder, it)
+            target = if (folder.isEmpty()) it.trim('/') else "$folder/${it.trim('/')}"
         }
     }
     renaming?.let { f ->
@@ -446,24 +493,40 @@ private fun FileRow(
     file: LatexFile,
     isMain: Boolean,
     isOpen: Boolean,
+    isTarget: Boolean,
     onClick: () -> Unit,
     onSetMain: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
+    onNewFileHere: () -> Unit,
+    onNewFolderHere: () -> Unit,
+    onImportFilesHere: () -> Unit,
+    onImportFolderHere: () -> Unit,
+    onAddImageHere: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     val depth = file.relativePath.count { it == '/' }
+    val name = file.relativePath.substringAfterLast('/')
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = (20 + depth * 16).dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+        Modifier
+            .fillMaxWidth()
+            .background(if (isTarget) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent)
+            .clickable(onClickLabel = if (file.isDirectory) "Add files to $name" else "Open $name", onClick = onClick)
+            .padding(start = (20 + depth * 16).dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(if (file.isDirectory) MarkForgeIcons.FolderOpen else MarkForgeIcons.Document, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(
+            if (file.isDirectory) MarkForgeIcons.FolderOpen else MarkForgeIcons.Document,
+            null,
+            Modifier.size(18.dp),
+            tint = if (isTarget) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Spacer(Modifier.width(10.dp))
         Text(
-            file.relativePath.substringAfterLast('/') + if (isMain) "  (main)" else "",
+            name + if (isMain) "  (main)" else "" + if (file.isDirectory) "/" else "",
             style = MaterialTheme.typography.bodyLarge,
-            fontWeight = if (isOpen) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (isOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            fontWeight = if (isOpen || isTarget) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (isOpen || isTarget) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -471,6 +534,13 @@ private fun FileRow(
         Box {
             IconButton(onClick = { menu = true }) { Icon(MarkForgeIcons.More, contentDescription = "Options for ${file.relativePath}") }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                if (file.isDirectory) {
+                    DropdownMenuItem(text = { Text("New file here") }, onClick = { menu = false; onNewFileHere() })
+                    DropdownMenuItem(text = { Text("New folder here") }, onClick = { menu = false; onNewFolderHere() })
+                    DropdownMenuItem(text = { Text("Import files here") }, onClick = { menu = false; onImportFilesHere() })
+                    DropdownMenuItem(text = { Text("Import folder here") }, onClick = { menu = false; onImportFolderHere() })
+                    DropdownMenuItem(text = { Text("Add image here") }, onClick = { menu = false; onAddImageHere() })
+                }
                 if (file.kind == LatexFileKind.TEX && !isMain) {
                     DropdownMenuItem(text = { Text("Set as main file") }, onClick = { menu = false; onSetMain() })
                 }

@@ -49,6 +49,39 @@ class LatexProjectStore(val root: File) {
         return get(dir.name)!!
     }
 
+    /** Creates a project from a picked folder (its contents become the project). */
+    fun importProject(name: String, source: ImportNode): Pair<LatexProject, ImportStats> {
+        root.mkdirs()
+        val dir = PathSanitizer.uniqueFile(root, PathSanitizer.sanitizeFileName(name, "Imported project"))
+        val stats = try {
+            FolderImporter.copyContents(source, dir)
+        } catch (e: Exception) {
+            dir.deleteRecursively()
+            throw e
+        }
+        if (stats.files == 0) {
+            dir.deleteRecursively()
+            throw IOException("That folder has no files MarkForge can import.")
+        }
+        return get(dir.name)!! to stats
+    }
+
+    /** Copies a picked folder into [folder] of the project (e.g. "" for the root, "sections"). */
+    fun importFolder(project: LatexProject, folder: String, source: ImportNode): Pair<String, ImportStats> {
+        val parent = folderDir(project, folder)
+        val (dir, stats) = FolderImporter.copyAsSubfolder(source, parent)
+        return dir.relativeTo(dirOf(project)).invariantSeparatorsPath to stats
+    }
+
+    /** The project folder [folder] ("" = project root), created if needed; never outside the project. */
+    fun folderDir(project: LatexProject, folder: String): File {
+        val clean = folder.trim('/').trim()
+        if (clean.split('/').any { it == ".." }) throw IOException("That folder is outside the project.")
+        val dir = if (clean.isEmpty() || clean == ".") dirOf(project) else file(project, cleanRelative(clean))
+        if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Couldn't create $folder")
+        return dir
+    }
+
     fun rename(project: LatexProject, newName: String): LatexProject {
         val from = File(project.rootPath)
         val clean = PathSanitizer.sanitizeFileName(newName, project.name)
@@ -127,7 +160,7 @@ class LatexProjectStore(val root: File) {
 
     /** Copies an imported file into [folder] (e.g. "images"), never overwriting; returns its relative path. */
     fun importFile(project: LatexProject, folder: String, fileName: String, bytes: ByteArray): String {
-        val dir = file(project, folder.trim('/').ifEmpty { "." }).apply { mkdirs() }
+        val dir = folderDir(project, folder)
         val target = PathSanitizer.uniqueFile(dir, PathSanitizer.sanitizeFileName(fileName, "file"))
         target.writeBytes(bytes)
         return target.relativeTo(dirOf(project)).invariantSeparatorsPath
@@ -143,7 +176,8 @@ class LatexProjectStore(val root: File) {
             if (PathSanitizer.resolveInside(dir, chosen)?.isFile == true) return chosen
         }
         if (File(dir, "main.tex").isFile) return "main.tex"
-        val texFiles = dir.walkTopDown().filter { it.isFile && it.extension.lowercase() == "tex" }.sortedBy { it.path }.toList()
+        val texFiles = dir.walkTopDown().filter { it.isFile && it.extension.lowercase() == "tex" }
+            .sortedWith(compareBy({ it.relativeTo(dir).invariantSeparatorsPath.count { c -> c == '/' } }, { it.path })).toList()
         return texFiles.firstOrNull { runCatching { it.readText().contains("\\documentclass") }.getOrDefault(false) }
             ?.relativeTo(dir)?.invariantSeparatorsPath
             ?: texFiles.firstOrNull()?.relativeTo(dir)?.invariantSeparatorsPath

@@ -4,7 +4,7 @@ An offline Android reader and studio for Markdown, LLM output, LaTeX and PDF, wi
 
 > **Status: all 4 phases in.** Liquid Glass shell and customizer, Markdown/LLM reader with Quick Paste, PDF reader with reading themes and Theme Studio, and an on-device LaTeX studio that compiles with a real TeX engine on the phone's CPU.
 
-The debug APK is built by GitHub Actions on every push: open the latest run under **Actions → build** and download the `MarkForge-debug-apk` artifact.
+Every push to `main` is built, tested on an Android 14 emulator and published as **MarkForge.apk** on the [latest release](../../releases/tag/latest). From 0.5.0 on, builds are signed with the same key, so new versions install as updates (see `app/signing/README.md`).
 
 ## What works in this build
 
@@ -18,7 +18,7 @@ The debug APK is built by GitHub Actions on every push: open the latest run unde
 - **PDF reading themes**: Original, Warm paper, Dark (a *smart* invert that rotates hue back so red figures stay red), Night (black and warm white, about 16:1 contrast) and Custom (any page and text colors), all as color matrices tested in pure Kotlin.
 - **Theme Studio** (Settings → Reading): edit font (Sans, Serif, Editorial, Mono, বাংলা), size, line height, paragraph spacing, text width, margins, all five colors (swatches or hex) and the code theme, with a live preview and contrast warnings; save as a new theme or update your own. Presets are never overwritten.
 - **Storage** (Settings): saved-note and temporary-file sizes, and a cleanup that keeps your paste draft.
-- **LaTeX studio** (LaTeX tab): projects in `filesDir/latex_projects/<name>/` with five templates that are compile-tested in CI (article, two-column paper with BibTeX, math assignment, Beamer, CV); a file tree (new file/folder, rename, delete, set main file, import `.sty`/`.cls`/`.bib`/`.tex`); image import into `images/` with one-tap `\includegraphics` (WebP is converted to PNG because pdfTeX can't read WebP); a code editor with line numbers, syntax colors, auto-closing `{ } [ ] ( ) $ $`, automatic `\end{…}` after `\begin{…}`, and a snippet bar; **Compile** with multi-pass pdfLaTeX + BibTeX; an error list with plain-language hints that jumps to the line; and the PDF beside the source on wide screens or one tap away on phones. Projects export as `.zip`, PDFs to any folder.
+- **LaTeX studio** (LaTeX tab): projects in `filesDir/latex_projects/<name>/` with five templates that are compile-tested in CI (article, two-column paper with BibTeX, math assignment, Beamer, CV); **Import folder** creates a project from any folder on the phone (for example an Overleaf download; `.git`, `__MACOSX` and hidden files are skipped, and the main `.tex` is detected); a file tree where tapping a folder makes it the target for new files, new folders, imported files, imported folders and images, with the same actions in each folder's menu; rename, delete, set main file; image import into `images/` with one-tap `\includegraphics` (WebP is converted to PNG because pdfTeX can't read WebP); a code editor with line numbers, syntax colors, auto-closing `{ } [ ] ( ) $ $`, automatic `\end{…}` after `\begin{…}`, and a snippet bar; **Compile** with multi-pass pdfLaTeX + BibTeX; an error list with plain-language hints that jumps to the line; and the PDF beside the source on wide screens or one tap away on phones. Projects export as `.zip`, PDFs to any folder.
 - **Fonts bundled**: Noto Sans, Noto Serif, Noto Sans Bengali, JetBrains Mono.
 - **Reading themes defined**: 8 presets (Liquid Glass Light/Dark, Warm Paper, AMOLED Midnight, Nord, Academic Serif, GitHub Clean, Dracula), contrast-tested against WCAG (body text ≥ 7:1, links and headings ≥ 4.5:1). The reader that uses them arrives in Phase 2.
 
@@ -64,15 +64,25 @@ There is no server and no fake HTML-to-PDF step: MarkForge runs **pdfTeX 1.40.25
 
 - **What's bundled** (inside the APK, `assets/tex/`): `busytex.wasm` (30 MB) and BusyTeX's TeX Live data packages: `texlive-basic` (with the prebuilt `pdflatex.fmt`), Ubuntu's `texlive-latex-base`, `-latex-recommended`, `-latex-extra`, `-fonts-recommended` and `-science`. BusyTeX doesn't include PGF/TikZ (Ubuntu ships it in `texlive-pictures`), and Beamer depends on it, so MarkForge adds the official **PGF/TikZ 3.1.10** (the version in TeX Live 2023) as a separate TEXMF tree, built by `tools/texbundle/build_pgf_bundle.py` from the checksummed release.
 - **Build-time download**: the ~214 MB engine is too big for git (GitHub rejects files over 100 MB), so `:feature:latex`'s `fetchTexBundle` task downloads the pinned BusyTeX release files listed in `feature/latex/texbundle.lock.json` and verifies each **SHA-256** before packaging. The APK itself needs no network.
+- **Trimmed for pdfLaTeX** (`tools/texbundle/trim_bundle.py`, needs `python3`; `pip install lz4` makes it fast): XeTeX/LuaTeX formats and packages, OpenType/TrueType fonts, AFM metrics, `.dtx` sources, documentation, scripts and METAFONT sources are removed, along with five large niche packages (`hwemoji`, `fithesis`, `media9`, `beamertheme-npbt`, `ghsystem`). That takes the TeX data from about 300 MB to 145 MB uncompressed. Packages are repacked uncompressed (the APK's compression does better than BusyTeX's LZ4) and without BusyTeX's IndexedDB cache, which would otherwise store a second copy of the whole bundle in the app's data on first use.
 - **Driver** (`assets/tex/markforge_tex.js`): reuses BusyTeX's module loader and package resolver, so a document only loads the data packages it needs, then runs its own pass loop: `pdflatex` → `bibtex8` (when there are citations) → `pdflatex`, repeating until TeX stops asking for a rerun (max 4), so `\ref`, `\cite`, the table of contents and page numbers resolve. BusyTeX's stock pipeline runs pdflatex only once without a bibliography.
 - **Android host** (`TexEngine`): the WebView loads `https://appassets.androidplatform.net/assets/tex/engine.html` through `WebViewAssetLoader` (WASM served as `application/wasm`); project files are served from the project folder (and nothing outside it); the PDF streams back over the JS bridge into `<main>.pdf`; the full log is written to `<main>.log` and parsed into errors, warnings and bad boxes with file and line (`TexLogParser`, tested against real logs from this engine).
-- **Verified in CI**: `RealCompileSmokeTest` runs the exact shipped assets in headless Chrome and compiles a document using `amsmath`, `graphicx` (PNG), `booktabs`, `enumitem`, `listings`, `hyperref`, TikZ and a BibTeX citation (must produce `%PDF-` with no undefined references), a Beamer deck, and a broken file (must fail with `broken.tex:4:`).
+- **Verified in CI**: `RealCompileSmokeTest` runs the exact shipped (trimmed) assets in headless Chrome and compiles a document using `amsmath`, `graphicx` (PNG), `booktabs`, `enumitem`, `listings`, `hyperref`, TikZ and a BibTeX citation (must produce `%PDF-` with no undefined references), a document loading about 25 common packages (`siunitx`, `tcolorbox`, `algorithmicx`, `cleveref`, `microtype`, `natbib`, `mathtools`, `titlesec`, …), every bundled template, a Beamer deck, and a broken file (must fail with `broken.tex:4:`). On the emulator, the minified release APK is also driven end to end (`tools/devicesmoke/release_smoke.py`): create a project, compile it to PDF, render shared Markdown.
 
 **Limitations, honestly stated**
 - pdfLaTeX only (no XeLaTeX/LuaLaTeX), so system fonts via `fontspec` aren't available.
-- Packages outside the bundled sets (for example `IEEEtran`, `microtype`, `minted`) aren't available offline; drop their `.sty`/`.cls` into the project folder to use them.
+- Packages outside the bundled sets (for example `IEEEtran`, `pgfplots`, `minted`) aren't available offline; drop their `.sty`/`.cls` into the project folder (or import a folder containing them) to use them.
 - Fonts that only exist as METAFONT sources can't be generated on the phone; use `\usepackage[T1]{fontenc}` + `\usepackage{lmodern}` (all templates do, and the error list suggests it).
 - The first compile loads TeX Live into memory and takes noticeably longer; large documents (especially TikZ-heavy Beamer decks) can take tens of seconds on a phone. The engine's WebView can use several hundred MB of RAM; if Android stops it, MarkForge says so and restarts it on the next compile.
+
+### App size
+
+| | 0.4.2 | 0.5.0 |
+|---|---|---|
+| TeX Live data in the APK | ~139 MB | ~49 MB |
+| App code (R8 shrinking, release build) | ~12 MB | ~3 MB |
+
+The rest is the pdfTeX WebAssembly engine (~13 MB compressed), PGF/TikZ, MathJax/Mermaid and fonts.
 
 ### How the glass works
 

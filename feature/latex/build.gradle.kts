@@ -12,14 +12,17 @@ plugins {
 /*
  * The on-device TeX engine (BusyTeX WebAssembly build of TeX Live 2023 pdfTeX + bibtex8, plus its
  * TeX Live data packages, ~214 MB) is too large for git, so it is fetched at build time from the
- * pinned GitHub release in texbundle.lock.json and verified by SHA-256 before being packaged
- * into the APK as assets/tex/. Downloads are cached in <root>/.texbundle-cache.
+ * pinned GitHub release in texbundle.lock.json and verified by SHA-256. The data packages are then
+ * trimmed by tools/texbundle/trim_bundle.py (XeTeX/LuaTeX formats, OpenType/AFM fonts, sources and
+ * scripts removed: about 300 MB -> 145 MB uncompressed) and packaged into the APK as assets/tex/.
+ * Downloads are cached in <root>/.texbundle-cache.
  */
 val texBundleOut = layout.buildDirectory.dir("generated/texbundle/assets")
 val texBundleCache = rootProject.layout.projectDirectory.dir(".texbundle-cache")
 val fetchTexBundle by tasks.registering {
     val lockFile = file("texbundle.lock.json")
     inputs.file(lockFile)
+    inputs.file(rootProject.file("tools/texbundle/trim_bundle.py"))
     outputs.dir(texBundleOut)
     doLast {
         @Suppress("UNCHECKED_CAST")
@@ -73,8 +76,18 @@ val fetchTexBundle by tasks.registering {
                     }
                 }
             }
-            cached.copyTo(File(outDir, name), overwrite = true)
         }
+        // The engine and its JS glue are shipped as downloaded.
+        listOf("busytex.wasm", "busytex.js", "busytex_pipeline.js").forEach { File(cacheDir, it).copyTo(File(outDir, it), overwrite = true) }
+        // The TeX Live data packages are trimmed to what pdfLaTeX + BibTeX can use (see the script).
+        val packages = files.map { it["name"] as String }.filter { it.endsWith(".data") }.map { it.removeSuffix(".data") }
+        val script = rootProject.file("tools/texbundle/trim_bundle.py")
+        val process = ProcessBuilder(listOf("python3", script.absolutePath, cacheDir.absolutePath, outDir.absolutePath) + packages)
+            .redirectErrorStream(true)
+            .start()
+        val report = process.inputStream.bufferedReader().readText()
+        if (process.waitFor() != 0) throw GradleException("Trimming the TeX bundle failed (needs python3; pip install lz4 makes it fast):\n$report")
+        logger.lifecycle(report)
     }
 }
 
@@ -113,6 +126,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.webkit)
+    implementation(libs.androidx.documentfile)
     implementation(libs.koin.android)
     implementation(libs.koin.androidx.compose)
     debugImplementation(libs.compose.ui.tooling)

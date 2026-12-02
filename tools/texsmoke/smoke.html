@@ -2,12 +2,13 @@
 <script src="engine/busytex_pipeline.js"></script>
 <script src="engine/markforge_tex.js"></script>
 </head><body><script>
-window.runSmoke = async function (fixture, main) {
+window.runSmoke = async function (fixture, main, flat) {
   const tex = window.__tex || (window.__tex = new MarkForgeTex('engine/', m => console.log('[tex] ' + m)));
   const files = [];
   for (const [path, binary] of fixture) {
     const r = await fetch('fixtures/' + path);
-    files.push({ path, contents: binary ? new Uint8Array(await r.arrayBuffer()) : await r.text() });
+    if (!r.ok) throw new Error('fixture missing: ' + path);
+    files.push({ path: flat ? path.split('/').pop() : path, contents: binary ? new Uint8Array(await r.arrayBuffer()) : await r.text() });
   }
   const res = await tex.compile(files, main);
   return {

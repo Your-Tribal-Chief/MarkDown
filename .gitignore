@@ -23,3 +23,5 @@ secrets.properties
 *.iml
 .DS_Store
 .texbundle-cache/
+# Public test signing key for CI builds (see app/signing/README.md)
+!app/signing/markforge-test.jks

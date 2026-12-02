@@ -79,4 +79,28 @@ class DeviceEndToEndTest {
         assertEquals("%PDF-", pdf!!.readBytes().copyOfRange(0, 5).decodeToString())
         assertTrue("PDF too small: ${pdf.length()}", pdf.length() > 5_000)
     }
+
+    /** The reported bug: a folder could be created, but nothing could be created or imported into it. */
+    @Test fun filesCanBeCreatedInsideAFolder() {
+        tab("LaTeX")
+        compose.onNodeWithText("New project").performClick()
+        compose.onNodeWithText("Create").performClick()
+        waitOrExplain(60_000) { compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("Project files")).fetchSemanticsNodes().isNotEmpty() }
+
+        compose.onNode(androidx.compose.ui.test.hasContentDescription("Project files")).performClick()
+        compose.onNode(hasText("New folder") and hasClickAction()).performClick()
+        compose.onNode(hasText("Create") and hasClickAction()).performClick() // default name "sections"
+        waitOrExplain(10_000) { compose.onAllNodes(hasText("Adding to: sections/")).fetchSemanticsNodes().isNotEmpty() }
+
+        compose.onNode(androidx.compose.ui.test.hasContentDescription("Options for sections")).performClick()
+        compose.onNode(hasText("New file here")).performClick()
+        compose.onNode(hasText("Create") and hasClickAction()).performClick() // default name "chapter.tex"
+
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        waitOrExplain(10_000) {
+            File(ctx.filesDir, "latex_projects").walkTopDown().any { it.isFile && it.path.endsWith("/sections/chapter.tex") }
+        }
+        // The new file opens in the editor.
+        waitOrExplain(10_000) { compose.onAllNodes(hasText("sections/chapter.tex", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+    }
 }

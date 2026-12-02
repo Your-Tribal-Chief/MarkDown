@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.markforge.core.model.LatexProject
+import dev.markforge.feature.latex.project.DocumentTreeNode
 import dev.markforge.feature.latex.project.LatexProjectStore
 import dev.markforge.feature.latex.project.LatexTemplate
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +21,8 @@ class LatexHomeViewModel(
 ) : ViewModel() {
     private val _projects = MutableStateFlow<List<LatexProject>?>(null)
     val projects: StateFlow<List<LatexProject>?> = _projects.asStateFlow()
+    private val _importing = MutableStateFlow(false)
+    val importing: StateFlow<Boolean> = _importing.asStateFlow()
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
 
@@ -38,6 +41,24 @@ class LatexHomeViewModel(
                 refresh()
                 onCreated(it.name)
             }.onFailure { _message.value = it.message ?: "Couldn't create the project." }
+        }
+    }
+
+    /** Imports a picked folder as a new project and opens it. */
+    fun importFolder(treeUri: Uri, onImported: (String) -> Unit) {
+        viewModelScope.launch {
+            _importing.value = true
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val source = DocumentTreeNode.fromTree(appContext, treeUri)
+                    store.importProject(source.name, source)
+                }
+            }.onSuccess { (project, stats) ->
+                refresh()
+                _message.value = "Imported ${project.name}: ${stats.summary()}. Main file: ${project.mainFile}"
+                onImported(project.name)
+            }.onFailure { _message.value = "Couldn't import the folder: ${it.message ?: "storage error"}" }
+            _importing.value = false
         }
     }
 

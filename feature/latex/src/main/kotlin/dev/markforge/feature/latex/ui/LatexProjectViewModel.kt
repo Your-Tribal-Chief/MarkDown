@@ -50,6 +50,8 @@ data class ProjectUiState(
     /** 1-based line the editor should scroll to (consumed by the UI). */
     val jumpLine: Int? = null,
     val error: String? = null,
+    /** A long file operation in progress (e.g. importing a folder). */
+    val busy: String? = null,
 )
 
 class LatexProjectViewModel(
@@ -196,14 +198,16 @@ class LatexProjectViewModel(
 
     /* ------------------------- files ------------------------- */
 
-    fun createFile(rel: String) = fileOp { p ->
+    /** Creates [name] inside [folder] ("" = project root). [name] may itself contain sub-folders. */
+    fun createFile(folder: String, name: String) = fileOp { p ->
+        val rel = joinPath(folder, name)
         val created = store.createFile(p, rel, if (rel.endsWith(".tex")) "% ${rel.substringAfterLast('/')}\n" else "")
         refreshTree()
         open(created)
     }
 
-    fun createFolder(rel: String) = fileOp { p ->
-        store.createFolder(p, rel)
+    fun createFolder(folder: String, name: String) = fileOp { p ->
+        store.createFolder(p, joinPath(folder, name))
         refreshTree()
     }
 
@@ -238,7 +242,7 @@ class LatexProjectViewModel(
     }
 
     /** Imports an image into images/. WebP is converted to PNG because pdfTeX can't read WebP. */
-    fun importImage(uri: Uri) = fileOp { p ->
+    fun importImage(uri: Uri, folder: String = "images") = fileOp { p ->
         val (name, bytes) = readUri(uri) ?: return@fileOp say("Couldn't read that file.")
         var fileName = name
         var data = bytes
@@ -247,7 +251,7 @@ class LatexProjectViewModel(
             data = ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
             fileName = name.substringBeforeLast('.') + ".png"
         }
-        val rel = store.importFile(p, "images", fileName, data)
+        val rel = store.importFile(p, folder, fileName, data)
         refreshTree()
         if (_state.value.openFile?.endsWith(".tex") == true) {
             insertText(GraphicsPath.includeCommand(_state.value.openFile!!, rel))
@@ -257,12 +261,34 @@ class LatexProjectViewModel(
         }
     }
 
-    /** Imports .tex/.bib/.sty/.cls (or anything else) into the project root. */
-    fun importFile(uri: Uri) = fileOp { p ->
-        val (name, bytes) = readUri(uri) ?: return@fileOp say("Couldn't read that file.")
-        val rel = store.importFile(p, "", name, bytes)
+    /** Imports picked files (.tex/.bib/.sty/.cls/images/anything) into [folder] ("" = project root). */
+    fun importFiles(uris: List<Uri>, folder: String) = fileOp { p ->
+        if (uris.isEmpty()) return@fileOp
+        val added = uris.mapNotNull { uri ->
+            val (name, bytes) = readUri(uri) ?: return@mapNotNull null
+            store.importFile(p, folder, name, bytes)
+        }
         refreshTree()
-        say("Imported $rel.")
+        say(
+            when {
+                added.isEmpty() -> "Couldn't read those files."
+                added.size == 1 -> "Imported ${added[0]}."
+                else -> "Imported ${added.size} files into ${folder.ifEmpty { "the project" }}."
+            },
+        )
+    }
+
+    /** Copies a picked folder (and everything in it) into [folder] of this project. */
+    fun importFolder(treeUri: Uri, folder: String) = fileOp { p ->
+        _state.update { it.copy(busy = "Copying the folder…") }
+        try {
+            val source = dev.markforge.feature.latex.project.DocumentTreeNode.fromTree(appContext, treeUri)
+            val (rel, stats) = store.importFolder(p, folder, source)
+            refreshTree()
+            say("Added $rel/: ${stats.summary()}." + if (stats.skipped.isNotEmpty()) " Skipped: " + stats.skipped.take(3).joinToString() else "")
+        } finally {
+            _state.update { it.copy(busy = null) }
+        }
     }
 
     fun insertGraphics(imageRel: String) {
@@ -286,6 +312,11 @@ class LatexProjectViewModel(
     fun messageShown() = _state.update { it.copy(message = null) }
 
     private fun say(msg: String) = _state.update { it.copy(message = msg) }
+
+    private fun joinPath(folder: String, name: String): String {
+        val f = folder.trim('/')
+        return if (f.isEmpty()) name.trim('/') else "$f/${name.trim('/')}"
+    }
 
     private fun fileOp(block: suspend (LatexProject) -> Unit) {
         val p = _state.value.project ?: return

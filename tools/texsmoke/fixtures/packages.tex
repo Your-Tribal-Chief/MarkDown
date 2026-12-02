@@ -1,0 +1,30 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=2cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{microtype}
+\usepackage{graphicx,xcolor}
+\usepackage{booktabs,multirow,array,tabularx,longtable}
+\usepackage{enumitem,float,caption,subcaption}
+\usepackage{fancyhdr,titlesec,setspace}
+\usepackage{listings}
+\usepackage{algorithm,algpseudocode}
+\usepackage{siunitx}
+\usepackage{tcolorbox}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes}
+\usepackage{cleveref}
+\usepackage{natbib}
+\usepackage{hyperref}
+\newtheorem{theorem}{Theorem}
+\begin{document}
+\section{Coverage}\label{sec:a}
+\begin{theorem} $\sum_{k=1}^n k = \frac{n(n+1)}{2}$. \end{theorem}
+\SI{9.81}{\metre\per\second\squared} and \num{12345.678}. See \cref{sec:a}.
+\begin{tcolorbox}[title=Box]Inside a tcolorbox.\end{tcolorbox}
+\begin{algorithm}\caption{Euclid}\begin{algorithmic}\State $a \gets b$\end{algorithmic}\end{algorithm}
+\begin{tabularx}{\linewidth}{lX}\toprule A & \multirow{2}{*}{B} \\ \midrule C & \\ \bottomrule\end{tabularx}
+\begin{tikzpicture}\node[draw,circle] (a) {A}; \node[draw,right=of a] (b) {B}; \draw[-Stealth] (a) -- (b);\end{tikzpicture}
+\end{document}
