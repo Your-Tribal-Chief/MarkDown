@@ -13,7 +13,46 @@ permissions:
   contents: write
 
 jobs:
+  # Lets the repository be updated from a phone: upload markforge-update.zip (a full copy of the
+  # source) to the repository root and this job unpacks it over the code, removes the zip and
+  # commits the result. Every other job then builds that commit.
+  apply:
+    name: Apply uploaded update
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.apply.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: apply
+        shell: bash
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != "push" ] || [ ! -f markforge-update.zip ]; then
+            echo "No uploaded update; building $GITHUB_SHA as is."
+            echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mkdir -p /tmp/update
+          unzip -q markforge-update.zip -d /tmp/update
+          SRC=/tmp/update
+          # Accept a zip whose files sit in one top-level folder.
+          if [ ! -f "$SRC/settings.gradle.kts" ] && [ "$(ls -A "$SRC" | wc -l)" = "1" ]; then SRC="$SRC/$(ls -A "$SRC")"; fi
+          test -f "$SRC/settings.gradle.kts" || { echo "::error title=Update zip::settings.gradle.kts not found in the zip"; exit 1; }
+          MSG=$(cat "$SRC/.update-message" 2>/dev/null || echo "Apply uploaded update")
+          # Workflow files can't be changed by this job (GitHub forbids it); upload those directly.
+          # Replace everything except .git and .github/workflows with the zip's contents.
+          find . -mindepth 1 -maxdepth 1 ! -name .git ! -name .github -exec rm -rf {} +
+          if [ -d .github ]; then find .github -mindepth 1 -maxdepth 1 ! -name workflows -exec rm -rf {} +; fi
+          tar -C "$SRC" --exclude=./.github/workflows --exclude=./.update-message --exclude=./markforge-update.zip -cf - . | tar -xf -
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "$MSG" -m "Applied from markforge-update.zip uploaded in ${GITHUB_SHA::7}." || echo "Nothing changed."
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+          echo "Applied update as $(git rev-parse HEAD)"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: apply
     runs-on: ubuntu-latest
     timeout-minutes: 60
     defaults:
@@ -23,8 +62,14 @@ jobs:
       GRADLE: ./gradlew --no-daemon --stacktrace -Dorg.gradle.jvmargs=-Xmx4g
       # Runs the real on-device-engine compile test (headless Chrome + the shipped WASM assets).
       MF_TEX_SMOKE: '1'
+      MARKFORGE_KEYSTORE_B64: ${{ secrets.MARKFORGE_KEYSTORE_B64 }}
+      MARKFORGE_KEYSTORE_PASSWORD: ${{ secrets.MARKFORGE_KEYSTORE_PASSWORD }}
+      MARKFORGE_KEY_ALIAS: ${{ secrets.MARKFORGE_KEY_ALIAS }}
+      MARKFORGE_KEY_PASSWORD: ${{ secrets.MARKFORGE_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.apply.outputs.sha }}
 
       - uses: actions/setup-java@v5
         with:
@@ -37,8 +82,10 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Install smoke-test tooling
-        run: npm ci --prefix tools/texsmoke --no-audit --no-fund
+      - name: Install tooling (smoke test, TeX bundle trimmer)
+        run: |
+          npm ci --prefix tools/texsmoke --no-audit --no-fund
+          python3 -m pip install --user --break-system-packages lz4 || python3 -m pip install --user lz4
 
       - name: Cache TeX engine bundle
         uses: actions/cache@v4
@@ -66,8 +113,8 @@ jobs:
       - name: "Gate 8: app"
         run: set -o pipefail; $GRADLE :app:assembleDebug :app:testDebugUnitTest 2>&1 | tee -a build-log.txt
 
-      - name: Full verification (all tests, lint, APK)
-        run: set -o pipefail; $GRADLE :core:model:test testDebugUnitTest lintDebug assembleDebug 2>&1 | tee -a build-log.txt
+      - name: Full verification (all tests, lint, debug + minified release APK)
+        run: set -o pipefail; $GRADLE :core:model:test testDebugUnitTest lintDebug assembleDebug :app:assembleRelease 2>&1 | tee -a build-log.txt
 
       - name: Confirm the real LaTeX compile test ran
         run: |
@@ -77,35 +124,47 @@ jobs:
           T=$(grep -o 'testcase name="[^"]*" classname="[^"]*" time="[^"]*"' "$X" | grep -o 'time="[^"]*"')
           R=$(grep -o 'PASS [^{]*' "$X" | tr '\n' ';')
           echo "::notice title=On-device TeX engine compiled real PDFs::$T $R"
+          echo "TeX compile test: $T $R" >> report-build.txt
 
       - name: Inspect APK
         run: |
-          APK=$(ls app/build/outputs/apk/debug/*.apk | head -n1)
-          SIZE=$(du -h "$APK" | cut -f1)
-          FONTS=$(unzip -l "$APK" | grep -c 'res/font/' || true)
-          READER=$(unzip -l "$APK" | grep -c 'assets/reader/' || true)
-          for f in assets/tex/busytex.wasm assets/tex/texlive-basic.data assets/tex/ubuntu-texlive-latex-extra.data assets/tex/pgf.bundle assets/tex/markforge_tex.js assets/tex/engine.html assets/templates/beamer/main.tex; do
-            unzip -l "$APK" | grep -q "$f" || { echo "::error title=Missing TeX asset::$f is not in the APK"; exit 1; }
-          done
-          TEXMB=$(unzip -l "$APK" | awk '/assets\/tex\//{s+=$1} END{printf "%.0f", s/1048576}')
-          for f in assets/reader/mathjax/tex-svg-full.js assets/reader/lib/markdown-it.min.js assets/reader/lib/highlight.min.js assets/reader/lib/mermaid.min.js assets/reader/reader.html; do
+          APK=app/build/outputs/apk/release/app-release.apk
+          DEBUG=$(ls app/build/outputs/apk/debug/*.apk | head -n1)
+          test -f "$APK" || { echo "::error title=Release APK::not built"; exit 1; }
+          SIZE=$(du -h "$APK" | cut -f1); DSIZE=$(du -h "$DEBUG" | cut -f1)
+          for f in assets/tex/busytex.wasm assets/tex/texlive-basic.data assets/tex/ubuntu-texlive-latex-extra.data assets/tex/pgf.bundle assets/tex/markforge_tex.js assets/tex/engine.html assets/templates/beamer/main.tex assets/reader/mathjax/tex-svg-full.js assets/reader/lib/markdown-it.min.js assets/reader/lib/highlight.min.js assets/reader/lib/mermaid.min.js assets/reader/reader.html; do
             unzip -l "$APK" | grep -q "$f" || { echo "::error title=Missing offline asset::$f is not in the APK"; exit 1; }
           done
+          FONTS=$(unzip -l "$APK" | grep -c 'res/font/\|res/[a-zA-Z0-9_-]*\.ttf' || true)
+          TEXMB=$(unzip -l "$APK" | awk '/assets\/tex\//{s+=$1} END{printf "%.0f", s/1048576}')
           TESTS=$(find . -path '*/build/test-results/*' -name '*.xml' -exec grep -ho 'tests="[0-9]*"' {} + | grep -o '[0-9]*' | paste -sd+ | bc)
           FAILS=$(find . -path '*/build/test-results/*' -name '*.xml' -exec grep -ho 'failures="[0-9]*"' {} + | grep -o '[0-9]*' | paste -sd+ | bc)
-          echo "::notice title=APK verified::$(basename "$APK") size=$SIZE bundled_fonts=$FONTS reader_assets=$READER tex_engine_mb=$TEXMB unit_tests=$TESTS failures=$FAILS"
-          { echo "### MarkForge debug APK"; echo "- File: $(basename "$APK")"; echo "- Size: $SIZE"; echo "- Bundled fonts: $FONTS"; echo "- Offline reader assets: $READER (MathJax, markdown-it, highlight.js, Mermaid verified)"; echo "- Offline TeX engine: ${TEXMB} MB uncompressed (pdfTeX WASM, TeX Live data, PGF/TikZ)"; echo "- Unit tests run: $TESTS, failures: $FAILS"; } >> "$GITHUB_STEP_SUMMARY"
-          cp "$APK" MarkForge-debug.apk
+          CERT=$(keytool -printcert -jarfile "$APK" | grep -m1 'SHA256:' | awk '{print $2}')
+          LINE="release_apk=$SIZE debug_apk=$DSIZE fonts=$FONTS tex_assets_mb=$TEXMB unit_tests=$TESTS failures=$FAILS cert=$CERT"
+          echo "::notice title=APK verified::$LINE"
+          echo "APK: $LINE" >> report-build.txt
+          VERSION=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | cut -d'"' -f2)
+          cp "$APK" "MarkForge-$VERSION.apk"
+          cp "$APK" MarkForge.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: MarkForge-debug-apk
-          path: MarkForge-debug.apk
+          name: MarkForge-apk
+          path: |
+            MarkForge.apk
+            MarkForge-*.apk
           if-no-files-found: error
 
       - name: Report failure details
         if: failure()
-        run: python3 .github/scripts/annotate_failures.py build-log.txt
+        run: python3 .github/scripts/annotate_failures.py build-log.txt | tee -a report-build.txt
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: report-build
+          path: report-build.txt
+          if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v4
         if: failure()
@@ -119,14 +178,16 @@ jobs:
 
   device-tests:
     name: On-device tests (Android 14 emulator)
-    needs: build
+    needs: [apply, build]
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 80
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.apply.outputs.sha }}
 
       - name: Free disk space for the emulator
         run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" || true
@@ -137,6 +198,9 @@ jobs:
           java-version: '17'
 
       - uses: gradle/actions/setup-gradle@v4
+
+      - name: Install the TeX bundle trimmer's dependency
+        run: python3 -m pip install --user --break-system-packages lz4 || python3 -m pip install --user lz4
 
       - name: Cache TeX engine bundle
         uses: actions/cache@v4
@@ -151,7 +215,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: Build test APKs
-        run: set -o pipefail; ./gradlew --no-daemon -Dorg.gradle.jvmargs=-Xmx4g :app:assembleDebug :app:assembleDebugAndroidTest 2>&1 | tee device-log.txt
+        run: set -o pipefail; ./gradlew --no-daemon -Dorg.gradle.jvmargs=-Xmx4g :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease 2>&1 | tee device-log.txt
 
       - name: Run on emulator
         uses: reactivecircus/android-emulator-runner@v2
@@ -167,32 +231,23 @@ jobs:
             adb logcat -c || true
             ./gradlew --no-daemon :app:connectedDebugAndroidTest > device-log.txt 2>&1 || (adb logcat -d > logcat.txt; tail -n 80 device-log.txt; exit 1)
             adb logcat -d > logcat.txt
+            python3 tools/devicesmoke/release_smoke.py app/build/outputs/apk/release/app-release.apk release-screens > release-smoke.txt 2>&1 || (cat release-smoke.txt; adb logcat -d > logcat-release.txt; exit 1)
+            cat release-smoke.txt
 
       - name: Report device test results
         if: always()
         run: |
-          python3 .github/scripts/annotate_failures.py device-log.txt logcat.txt --notice-only-on-success
+          python3 .github/scripts/annotate_failures.py device-log.txt logcat.txt --notice-only-on-success | tee report-device.txt
+          if [ -f release-smoke.txt ]; then echo "RELEASE SMOKE"; tail -n 40 release-smoke.txt; fi | tee -a report-device.txt
+          if [ -f logcat-release.txt ]; then grep -E "FATAL|AndroidRuntime|MarkForge" logcat-release.txt | tail -n 60 | tee -a report-device.txt; fi
 
       - name: Collect screenshots
         if: always()
         run: |
           mkdir -p screenshots
           find app/build/outputs -path '*additional_output*' -name '*.png' -exec cp {} screenshots/ \; || true
-          ls screenshots | head -20
-          echo "::notice title=Screenshots captured::$(ls screenshots | wc -l) files"
-
-      - name: Publish screenshots for this branch
-        if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          [ "$(ls screenshots 2>/dev/null | wc -l)" -gt 0 ] || exit 0
-          TAG="ci-screens-${GITHUB_REF_NAME//\//-}"
-          (cd screenshots && zip -q ../device-screenshots.zip *.png)
-          cp logcat.txt device-logcat.txt 2>/dev/null || touch device-logcat.txt
-          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
-          gh release create "$TAG" device-screenshots.zip device-logcat.txt --target "$GITHUB_SHA" --prerelease \
-            --title "CI screenshots ($GITHUB_REF_NAME)" --notes "Emulator screenshots and logcat from CI run #$GITHUB_RUN_NUMBER."
+          cp release-screens/*.png screenshots/ 2>/dev/null || true
+          echo "Screenshots: $(ls screenshots | wc -l)" | tee -a report-device.txt
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -204,42 +259,92 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          name: report-device
+          path: report-device.txt
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
           name: device-test-reports
           path: |
             device-log.txt
             logcat.txt
+            logcat-release.txt
+            release-smoke.txt
             app/build/outputs/androidTest-results/
             app/build/reports/androidTests/
           if-no-files-found: ignore
 
   release:
     name: Publish APK
-    needs: [build, device-tests]
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: [apply, build, device-tests]
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.apply.outputs.sha }}
       - uses: actions/download-artifact@v4
         with:
-          name: MarkForge-debug-apk
+          name: MarkForge-apk
       - uses: actions/download-artifact@v4
         continue-on-error: true
         with:
           name: device-screenshots
           path: screenshots
-      - name: Package screenshots
-        run: cd screenshots && zip -q ../MarkForge-screenshots.zip *.png || true
-      - name: Publish APK as the "latest" release (main only)
+      - name: Publish the "latest" release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           VERSION=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | cut -d'"' -f2)
-          NOTES="MarkForge $VERSION debug build from commit ${GITHUB_SHA::7} (CI run #${GITHUB_RUN_NUMBER}).
-          Install: download MarkForge-debug.apk on your phone, open it, and allow installs from this source when Android asks.
-          This is a debug-signed build; uninstall it before installing a build signed with a different key."
+          (cd screenshots 2>/dev/null && zip -q ../MarkForge-screenshots.zip *.png) || true
+          SHA="${{ needs.apply.outputs.sha }}"
+          NOTES="MarkForge $VERSION from commit ${SHA::7} (CI run #${GITHUB_RUN_NUMBER}). Tested on an Android 14 emulator.
+          Install: download MarkForge.apk on your phone, open it, and allow installs from this source when Android asks.
+          Builds are signed with the same key from 0.5.0 on, so later versions install as updates."
           gh release delete latest --yes --cleanup-tag 2>/dev/null || true
-          FILES="MarkForge-debug.apk"; if [ -f MarkForge-screenshots.zip ]; then FILES="$FILES MarkForge-screenshots.zip"; fi
-          gh release create latest $FILES --target "$GITHUB_SHA" --prerelease \
+          FILES="MarkForge.apk MarkForge-$VERSION.apk"; if [ -f MarkForge-screenshots.zip ]; then FILES="$FILES MarkForge-screenshots.zip"; fi
+          gh release create latest $FILES --target "$SHA" --prerelease \
             --title "MarkForge $VERSION (latest build)" --notes "$NOTES"
 
-
+  # Publishes a plain-text status report for every run (readable without the GitHub API).
+  status:
+    name: Status report
+    needs: [apply, build, device-tests, release]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: report-*
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: device-screenshots
+          path: screenshots
+      - name: Publish ci-status release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          TAG="ci-status-${GITHUB_REF_NAME//\//-}"
+          {
+            echo "commit: ${{ needs.apply.outputs.sha }}"
+            echo "pushed: $GITHUB_SHA"
+            echo "run: $GITHUB_RUN_NUMBER"
+            echo "apply: ${{ needs.apply.result }}"
+            echo "build: ${{ needs.build.result }}"
+            echo "device-tests: ${{ needs.device-tests.result }}"
+            echo "release: ${{ needs.release.result }}"
+            echo; echo "===== build"; cat report-build.txt 2>/dev/null
+            echo; echo "===== device"; cat report-device.txt 2>/dev/null
+          } > ci-status.txt
+          cat ci-status.txt
+          FILES="ci-status.txt"
+          if [ -d screenshots ] && ls screenshots/*.png >/dev/null 2>&1; then (cd screenshots && zip -q ../screens.zip *.png); FILES="$FILES screens.zip"; fi
+          gh release delete "$TAG" --repo "$REPO" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$TAG" $FILES --repo "$REPO" --target "${{ needs.apply.outputs.sha || github.sha }}" --prerelease \
+            --title "CI status ($GITHUB_REF_NAME)" --notes "Status of CI run #$GITHUB_RUN_NUMBER."
