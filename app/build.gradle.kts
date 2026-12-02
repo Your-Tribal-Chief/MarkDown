@@ -1,3 +1,5 @@
+import java.util.Base64
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -28,7 +30,7 @@ android {
             if (!b64.isNullOrBlank()) {
                 val file = layout.buildDirectory.file("signing/release.jks").get().asFile
                 file.parentFile.mkdirs()
-                file.writeBytes(java.util.Base64.getMimeDecoder().decode(b64))
+                file.writeBytes(Base64.getMimeDecoder().decode(b64))
                 storeFile = file
                 storePassword = System.getenv("MARKFORGE_KEYSTORE_PASSWORD")
                 keyAlias = System.getenv("MARKFORGE_KEY_ALIAS")
