@@ -15,6 +15,7 @@
   var workerSource = null;
   var worker = null;
   var current = null; // {jobId} of the compile in progress
+  var extrasSent = ''; // version of the downloaded packages the current worker has
 
   function say(m) { try { host.onPrint(String(m).slice(0, 400)); } catch (e) { /* ignore */ } }
 
@@ -48,6 +49,7 @@
   function start() {
     var w = new Worker(URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' })));
     worker = w;
+    extrasSent = '';
     w.onmessage = function (e) {
       if (w !== worker) return; // a stopped worker's late messages
       var m = e.data;
@@ -106,6 +108,19 @@
       var m = JSON.parse(manifestJson);
       var files = await Promise.all(m.files.map(readFile));
       if (!current || current.jobId !== jobId) return; // stopped while reading
+      // Packages downloaded on the phone: sent to the worker once per set (they can be large).
+      var ex = m.extras || { version: '', files: [] };
+      if (ex.version !== extrasSent) {
+        var extras = await Promise.all(ex.files.map(function (p) {
+          return fetch('/extra/' + p.split('/').map(encodeURIComponent).join('/')).then(function (r) {
+            if (!r.ok) throw new Error('Could not read downloaded package file ' + p + ' (' + r.status + ')');
+            return r.arrayBuffer();
+          }).then(function (b) { return { path: p, contents: new Uint8Array(b) }; });
+        }));
+        if (!current || current.jobId !== jobId) return;
+        worker.postMessage({ type: 'extras', version: ex.version, files: extras }, extras.map(function (f) { return f.contents.buffer; }));
+        extrasSent = ex.version;
+      }
       var transfer = files.filter(function (f) { return f.contents instanceof Uint8Array; }).map(function (f) { return f.contents.buffer; });
       worker.postMessage({ type: 'compile', jobId: jobId, files: files, main: m.main, maxPasses: m.maxPasses || 4 }, transfer);
     } catch (e) {

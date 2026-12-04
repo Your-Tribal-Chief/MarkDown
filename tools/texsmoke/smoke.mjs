@@ -25,6 +25,7 @@ const server = http.createServer((req, res) => {
     const name = url.slice(url.startsWith('/engine/') ? '/engine/'.length : '/assets/tex/'.length);
     file = engineDirs.map(d => path.join(d, name)).find(f => fs.existsSync(f) || fs.existsSync(f + '.br'));
   } else if (url.startsWith('/project/')) file = path.join(fixturesDir, url.slice('/project/'.length));
+  else if (url.startsWith('/extra/')) file = path.join(fixturesDir, 'extra', url.slice('/extra/'.length));
   // The engine and TeX Live packages ship Brotli-compressed (<name>.br); the app decompresses
   // them while serving them (TexEngine.AssetHandler), and so does this server.
   if (file && !fs.existsSync(file) && fs.existsSync(file + '.br')) {
@@ -111,6 +112,10 @@ const appCases = [
   { name: 'app engine (worker): Stop interrupts a compile that never ends', id: 3, cancelAfterMs: 8000,
     manifest: { main: 'forever.tex', maxPasses: 4, files: [{ path: 'forever.tex', text: true }] },
     check: r => r.stopped && r.head === null },
+  { name: 'app engine (worker): a downloaded package (extra TEXMF tree) is found', id: 5, waitReady: 2,
+    manifest: { main: 'uses-extra.tex', maxPasses: 4, files: [{ path: 'uses-extra.tex', text: true }],
+      extras: { version: 'test-1', files: ['tex/latex/mfextra/mfextra.cls'] } },
+    check: r => r.head === '%PDF-' },
   { name: 'app engine (worker): compiles again after Stop', id: 4, waitReady: 2,
     manifest: { main: 'main.tex', maxPasses: 4, files: [
       { path: 'main.tex', text: true }, { path: 'refs.bib', text: true }, { path: 'images', dir: true }, { path: 'images/gradient.png', text: false }] },

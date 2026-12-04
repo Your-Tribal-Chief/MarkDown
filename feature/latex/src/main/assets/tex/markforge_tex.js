@@ -28,6 +28,9 @@
   var CITES = /\\(cite[a-zA-Z]*|nocite|bibliography|addbibresource)\s*[\[{]/;
 
   var PGF_ROOT = '/pgf';
+  // Packages downloaded on the phone (TexPackages.kt) form one more TEXMF tree, searched last.
+  var EXTRA_ROOT = '/mfextra';
+  var PDFTEX_MAP = '/texlive/texmf-dist/texmf-var/fonts/map/pdftex/updmap/pdftex.map';
   var NOT_FOUND = /File `([^']+)' not found/;
   var CAPACITY = /TeX capacity exceeded, sorry \[([^\]=]+)/;
 
@@ -58,9 +61,12 @@
     // mounts it as an extra TEXMF tree at /pgf/texmf-dist.
     this.pipeline = new BusytexPipeline(
       this.base + 'busytex.js', this.base + 'busytex.wasm',
-      pkgs, [pkgs[0]], [PGF_ROOT],
+      pkgs, [pkgs[0]], [PGF_ROOT, EXTRA_ROOT],
       this.print, function () {}, true, scriptLoader || BusytexPipeline.ScriptLoaderDocument);
     this.tier = 0;
+    this.extras = [];
+    this.extrasVersion = '';
+    this.extraProvides = new Set();
     this.pgf = this.loadPgf();
     this.ready = Promise.all([this.pipeline.Module, this.pgf]);
   }
@@ -92,6 +98,35 @@
     Module.__mfPgfMounted = true;
   };
 
+  /** files: [{path (relative to texmf-dist), contents: Uint8Array}] downloaded on the phone. */
+  MarkForgeTex.prototype.setExtras = function (files, version) {
+    this.extras = files || [];
+    this.extrasVersion = version || '';
+    this.extraProvides = new Set(this.extras
+      .map(function (f) { return f.path; })
+      .filter(function (p) { return /\.(sty|cls)$/.test(p); })
+      .map(function (p) { return p.split('/').pop().replace(/\.(sty|cls)$/, '').toLowerCase(); }));
+  };
+
+  MarkForgeTex.prototype.mountExtras = function (Module) {
+    if (Module.__mfExtras === this.extrasVersion) return;
+    var FS = Module.FS, PATH = Module.PATH, p = this.pipeline;
+    var dirs = new Set(['/']);
+    var maps = [];
+    this.extras.forEach(function (f) {
+      var abs = EXTRA_ROOT + '/texmf-dist/' + f.path;
+      p.mkdir_p(FS, PATH, PATH.dirname(abs), dirs);
+      FS.writeFile(abs, f.contents);
+      if (/^fonts\/map\/(dvips|pdftex)\/.*\.map$/.test(f.path)) maps.push(new TextDecoder('latin1').decode(f.contents));
+    });
+    // Font packages need their map lines in pdftex.map (what updmap would do on a computer).
+    if (exists(FS, PDFTEX_MAP)) {
+      if (Module.__mfBaseMap == null) Module.__mfBaseMap = FS.readFile(PDFTEX_MAP, { encoding: 'utf8' });
+      FS.writeFile(PDFTEX_MAP, Module.__mfBaseMap + (maps.length ? '\n% MarkForge: downloaded packages\n' + maps.join('\n') + '\n' : ''));
+    }
+    Module.__mfExtras = this.extrasVersion;
+  };
+
   function exists(FS, path) {
     try { return FS.analyzePath(path).exists; } catch (e) { return false; }
   }
@@ -110,16 +145,21 @@
     var p = this.pipeline;
     await this.pgf;
     var pgfProvides = this.pgfProvides;
+    var extraProvides = this.extraProvides;
 
     var resolved = await p.data_package_resolver.resolve(files, mainTex, null);
     var entries = Object.keys(resolved).map(function (k) { return [k, resolved[k]]; });
     var used = Array.from(new Set(entries.filter(function (e) { return e[1].used && e[1].source && e[1].source !== 'local'; })
       .map(function (e) { return e[1].source; }))).sort();
     var unresolved = entries.filter(function (e) {
-      return e[1].used && e[1].source == null && !pgfProvides.has(String(e[0]).toLowerCase());
+      var name = String(e[0]).toLowerCase();
+      return e[1].used && e[1].source == null && !pgfProvides.has(name) && !extraProvides.has(name);
     }).map(function (e) { return e[0]; });
     var all = p.data_package_resolver.data_packages_js.slice();
-    if (unresolved.length > 0 || opts.allPackages) used = all;
+    // A downloaded class or package can need anything (acmart loads dozens of packages), and the
+    // resolver can't see inside it: load every bundled data package then.
+    var usesExtra = entries.some(function (e) { return e[1].used && extraProvides.has(String(e[0]).toLowerCase()); });
+    if (unresolved.length > 0 || usesExtra || opts.allPackages) used = all;
     var result = await this.runPasses(files, mainTex, used, maxPasses);
     // The quick resolver only reads \usepackage lines; a class or \input'd file it missed shows up
     // as "File `x' not found". Retry once with every bundled data package before giving up.
@@ -155,6 +195,7 @@
     var Module = await p.Module;
     var FS = Module.FS, PATH = Module.PATH;
     this.mountPgf(Module);
+    this.mountExtras(Module);
 
     if (FS.analyzePath(p.project_dir).object.mount.mountpoint === p.project_dir) FS.unmount(p.project_dir);
     FS.mount(FS.filesystems.MEMFS, {}, p.project_dir);
@@ -191,6 +232,9 @@
       log = readText(FS, stem + '.log');
       exitCode = r.exit_code;
       fullLog.push('=== pdflatex pass ' + passes + ' (exit ' + exitCode + ') ===\n' + log);
+      // kpathsea reports fonts it couldn't find (and couldn't generate) on the console only.
+      var kp = ((r.stdout || '') + '\n' + (r.stderr || '')).split('\n').filter(function (l) { return /kpathsea|mktex/.test(l); });
+      if (kp.length) fullLog.push('=== kpathsea ===\n' + kp.slice(0, 40).join('\n'));
       if (!log && (r.stdout || r.stderr)) {
         // The engine stopped before writing a .log; keep what it printed.
         log = (r.stdout || '') + (r.stderr ? '\n' + r.stderr : '');

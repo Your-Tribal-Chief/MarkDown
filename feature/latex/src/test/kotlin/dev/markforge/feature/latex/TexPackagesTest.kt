@@ -1,0 +1,162 @@
+package dev.markforge.feature.latex
+
+import dev.markforge.feature.latex.engine.TarReader
+import dev.markforge.feature.latex.engine.TexPackages
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+
+class TexPackagesTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    @Test fun missingFilesAreFoundInRealLogs() {
+        val log = """
+            ! LaTeX Error: File `acmart.cls' not found.
+            Type X to quit or <RETURN> to proceed,
+            ./main.tex:2: Emergency stop.
+            ! LaTeX Error: File `figure1.png' not found.
+            ! Package fontenc Error: Encoding file `t2aenc.def' not found.
+            ! Font T1/LinuxLibertineT-TLF/m/n/10=LinLibertineT-tlf-t1 at 10.0pt not loadable: Metric (TFM) file not found.
+            kpathsea: Running mktextfm ntx-Regular-tlf-t1
+            !pdfTeX error: pdflatex (file zi4r.pfb): cannot open Type 1 font file for reading
+            I couldn't open style file ACM-Reference-Format.bst
+            ! I can't find file `chapters/intro'.
+            ! Package pgf Error: File `tikzlibrarycd.code.tex' not found.
+        """.trimIndent()
+        assertEquals(
+            listOf("acmart.cls", "t2aenc.def", "tikzlibrarycd.code.tex", "LinLibertineT-tlf-t1.tfm", "ntx-Regular-tlf-t1.tfm", "zi4r.pfb", "ACM-Reference-Format.bst"),
+            TexPackages.missingFiles(log),
+        )
+    }
+
+    @Test fun wrappedLogLinesAreJoined() {
+        // TeX breaks log lines after 79 characters.
+        val first = "! LaTeX Error: File `a-really-long-package-name-that-wraps-at-the-log-width-abc"
+        assertEquals(79, first.length)
+        val log = first + "\nd.sty' not found.\n"
+        assertEquals(listOf("a-really-long-package-name-that-wraps-at-the-log-width-abcd.sty"), TexPackages.missingFiles(log))
+    }
+
+    @Test fun tlpdbBecomesAFileIndex() {
+        val tlpdb = """
+            name acmart
+            category Package
+            revision 64967
+            runfiles size=40
+             texmf-dist/bibtex/bst/acmart/ACM-Reference-Format.bst
+             texmf-dist/tex/latex/acmart/acmart.cls
+            docfiles size=900
+             texmf-dist/doc/latex/acmart/acmart.pdf details="Package documentation"
+            catalogue-ctan /macros/latex/contrib/acmart
+
+            name libertine
+            category Package
+            runfiles size=900
+             texmf-dist/fonts/tfm/public/libertine/LinLibertineT-tlf-t1.tfm
+             texmf-dist/fonts/opentype/public/libertine/LinLibertine_R.otf
+             texmf-dist/fonts/map/dvips/libertine/libertine.map
+             texmf-dist/tex/latex/libertine/libertine.sty
+
+            name collection-latexextra
+            category Collection
+            depend acmart
+
+            name pdftex.x86_64-linux
+            binfiles arch=x86_64-linux size=1
+             bin/x86_64-linux/pdftex
+        """.trimIndent()
+        val out = StringBuilder()
+        TexPackages.buildIndex(tlpdb.reader().buffered(), out)
+        assertEquals(
+            listOf(
+                "ACM-Reference-Format.bst\tacmart", "acmart.cls\tacmart",
+                "LinLibertineT-tlf-t1.tfm\tlibertine", "libertine.map\tlibertine", "libertine.sty\tlibertine",
+            ),
+            out.toString().trim().lines(),
+        )
+    }
+
+    private fun tar(posix: Boolean, vararg entries: Pair<String, ByteArray?>): ByteArray {
+        val bytes = ByteArrayOutputStream()
+        TarArchiveOutputStream(bytes).use { t ->
+            t.setLongFileMode(if (posix) TarArchiveOutputStream.LONGFILE_POSIX else TarArchiveOutputStream.LONGFILE_GNU)
+            entries.forEach { (name, data) ->
+                val e = TarArchiveEntry(name)
+                if (data != null) e.size = data.size.toLong()
+                t.putArchiveEntry(e)
+                data?.let(t::write)
+                t.closeArchiveEntry()
+            }
+        }
+        return bytes.toByteArray()
+    }
+
+    private val longPath = "texmf-dist/tex/latex/somepackage/" + "deep/".repeat(25) + "file-with-a-long-name.sty"
+
+    @Test fun runtimeFilesAreExtractedAndTheRestSkipped() {
+        for (posix in listOf(false, true)) {
+            val archive = tar(
+                posix,
+                "texmf-dist/tex/latex/acmart/" to null,
+                "texmf-dist/tex/latex/acmart/acmart.cls" to "\\ProvidesClass{acmart}".toByteArray(),
+                "texmf-dist/fonts/type1/public/libertine/LinLibertineT.pfb" to ByteArray(3000) { it.toByte() },
+                "texmf-dist/fonts/opentype/public/libertine/LinLibertine_R.otf" to ByteArray(10),
+                "texmf-dist/doc/latex/acmart/acmart.pdf" to ByteArray(10),
+                "texmf-dist/source/latex/acmart/acmart.dtx" to ByteArray(10),
+                "tlpkg/tlpobj/acmart.tlpobj" to ByteArray(10),
+                longPath to "x".toByteArray(),
+            )
+            val dest = tmp.newFolder()
+            val added = ArrayList<String>()
+            TexPackages.extractRunfiles(ByteArrayInputStream(archive), dest, added)
+            assertEquals(
+                setOf("tex/latex/acmart/acmart.cls", "fonts/type1/public/libertine/LinLibertineT.pfb", longPath.removePrefix("texmf-dist/")),
+                added.toSet(),
+            )
+            assertEquals(3000L, File(dest, "fonts/type1/public/libertine/LinLibertineT.pfb").length())
+            assertFalse(File(dest, "doc").exists() || File(dest, "fonts/opentype").exists())
+        }
+    }
+
+    @Test fun tarReaderSeesEveryEntry() {
+        val names = ArrayList<String>()
+        TarReader.forEach(ByteArrayInputStream(tar(false, "a/" to null, "a/b.txt" to "hi".toByteArray(), longPath to ByteArray(1)))) { path, _, isFile, data ->
+            names += path + (if (isFile) ":" + data.readBytes().size else "/")
+        }
+        assertEquals(listOf("a//", "a/b.txt:2", "$longPath:1"), names)
+    }
+
+    @Test fun lookupUsesTheIndexAndInstallKeepsAPackageList() {
+        val root = tmp.newFolder("pkgs")
+        File(root, "index-tl2023.tsv").writeText("acmart.cls\tacmart\nlibertine.sty\tlibertine\n")
+        val packages = TexPackages(root)
+        assertEquals("acmart", packages.packageFor("acmart.cls"))
+        assertNull(packages.packageFor("nothing.sty"))
+        assertEquals("", packages.version())
+        assertTrue(packages.files().isEmpty())
+    }
+
+    /** Real download from TeX Live 2023 (CI, with MF_NET_TEST=1): IEEEtran isn't bundled. */
+    @Test fun downloadsARealPackage() {
+        assumeTrue("set MF_NET_TEST=1 to run", System.getenv("MF_NET_TEST") == "1")
+        val packages = TexPackages(tmp.newFolder("net"))
+        assertEquals("ieeetran", packages.packageFor("IEEEtran.cls"))
+        assertEquals("acmart", packages.packageFor("acmart.cls"))
+        assertTrue(packages.install("ieeetran") > 0)
+        assertTrue(File(packages.treeDir, "tex/latex/ieeetran/IEEEtran.cls").isFile)
+        assertTrue(packages.files().contains("tex/latex/ieeetran/IEEEtran.cls"))
+        assertEquals(listOf("ieeetran"), packages.installed())
+        assertTrue(packages.version().isNotEmpty())
+        println("TeX package download OK: ${packages.files().size} files, ${packages.sizeBytes()} bytes")
+    }
+}

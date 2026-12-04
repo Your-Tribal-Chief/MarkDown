@@ -24,6 +24,8 @@ import dev.markforge.feature.latex.project.CompileManifest
 import dev.markforge.feature.latex.project.GraphicsPath
 import dev.markforge.feature.latex.project.LatexProjectStore
 import dev.markforge.feature.latex.project.ZipSupport
+import dev.markforge.feature.latex.engine.TexPackages
+import dev.markforge.core.model.Severity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -55,6 +57,8 @@ data class ProjectUiState(
     val busy: String? = null,
     /** When the compile in progress started (for the elapsed-time display). */
     val compileStartedAt: Long? = null,
+    /** What the package downloader is doing during a compile ("Downloading acmart…"). */
+    val fetching: String? = null,
 )
 
 class LatexProjectViewModel(
@@ -68,6 +72,8 @@ class LatexProjectViewModel(
     val engineStatus: StateFlow<EngineStatus> = engine.status
     val engineProgress: StateFlow<String?> = engine.progress
     private var autosave: Job? = null
+    /** Packages the last compile downloaded (named in the "Compiled" message). */
+    private var lastFetched: List<String> = emptyList()
 
     init {
         viewModelScope.launch {
@@ -160,19 +166,18 @@ class LatexProjectViewModel(
             _state.update { it.copy(compiling = true, compileStartedAt = System.currentTimeMillis()) }
             saveNow()
             val dir = File(p.rootPath)
-            val result = withContext(Dispatchers.IO) {
-                val entries = CompileManifest.entries(store.tree(p), p.mainFile)
-                engine.compile(dir, entries, p.mainFile)
-            }
+            val result = compileFetchingPackages(p, dir)
             _state.update {
                 it.copy(
                     compiling = false,
                     compileStartedAt = null,
+                    fetching = null,
                     result = result,
                     pdfPath = result.pdfPath ?: it.pdfPath,
                     pdfVersion = if (result.success) System.currentTimeMillis() else it.pdfVersion,
                     message = when {
-                        result.success -> "Compiled in %s (%d %s)".format(formatDuration(result.durationMs), result.passes, if (result.passes == 1) "pass" else "passes")
+                        result.success -> "Compiled in %s (%d %s)".format(formatDuration(result.durationMs), result.passes, if (result.passes == 1) "pass" else "passes") +
+                            if (lastFetched.isNotEmpty()) ". Downloaded from TeX Live and kept for offline use: ${lastFetched.joinToString()}" else ""
                         result.stopped -> "Compile stopped."
                         else -> null
                     },
@@ -180,6 +185,71 @@ class LatexProjectViewModel(
             }
             refreshTree()
         }
+    }
+
+    /**
+     * Compiles; when TeX stops because a file is missing (a class like acmart.cls, a package, a
+     * font) and that file belongs to a TeX Live package, downloads the package and compiles again,
+     * until the document compiles or nothing more can be fetched. Downloaded packages stay on the
+     * phone for every project.
+     */
+    private suspend fun compileFetchingPackages(p: LatexProject, dir: File): CompileResult = withContext(Dispatchers.IO) {
+        val packages = engine.packages
+        suspend fun once() = engine.compile(dir, CompileManifest.entries(store.tree(p), p.mainFile), p.mainFile)
+        var result = once()
+        if (!LatexSettings.autoDownload(appContext)) return@withContext result
+        val tried = HashSet<String>()
+        val problems = ArrayList<CompileError>()
+        val fetched = ArrayList<String>()
+        var rounds = 0
+        while (!result.success && !result.stopped && rounds < MAX_FETCH_ROUNDS) {
+            val missing = TexPackages.missingFiles(result.log).filter { it !in tried }
+            if (missing.isEmpty()) break
+            tried += missing
+            val toInstall = LinkedHashSet<String>()
+            for (file in missing) {
+                _state.update { it.copy(fetching = "Looking up $file in TeX Live") }
+                val pkg = try {
+                    packages.packageFor(file)
+                } catch (e: Exception) {
+                    problems += CompileError(
+                        "Couldn't look up $file: ${e.message ?: "no connection"}",
+                        Severity.ERROR,
+                        hint = "Missing packages are downloaded from TeX Live. Connect to the internet and compile again.",
+                    )
+                    break
+                }
+                when {
+                    pkg == null -> problems += CompileError(
+                        "$file isn't part of TeX Live",
+                        Severity.ERROR,
+                        hint = "Add $file to the project (Upload files), for example from the template you got it with.",
+                    )
+                    pkg !in packages.installed() -> toInstall += pkg
+                }
+            }
+            if (toInstall.isEmpty()) break
+            for (pkg in toInstall) {
+                _state.update { it.copy(fetching = "Downloading the $pkg package") }
+                try {
+                    packages.install(pkg)
+                    fetched += pkg
+                } catch (e: Exception) {
+                    problems += CompileError(
+                        "Couldn't download the $pkg package: ${e.message ?: "no connection"}",
+                        Severity.ERROR,
+                        hint = "Connect to the internet and compile again; packages are downloaded once and then work offline.",
+                    )
+                }
+            }
+            if (fetched.isEmpty()) break
+            rounds++
+            _state.update { it.copy(fetching = "Compiling again with ${fetched.joinToString()}") }
+            result = once()
+        }
+        _state.update { it.copy(fetching = null) }
+        lastFetched = fetched.toList()
+        if (problems.isEmpty()) result else result.copy(diagnostics = problems + result.diagnostics)
     }
 
     /** Opens the file an error points at and scrolls to its line. */
@@ -381,3 +451,6 @@ internal fun formatDuration(ms: Long): String {
     val total = (ms / 1000).toInt()
     return "%d min %02d s".format(total / 60, total % 60)
 }
+
+/** At most this many download-and-recompile rounds per compile (acmart needs about five). */
+private const val MAX_FETCH_ROUNDS = 12

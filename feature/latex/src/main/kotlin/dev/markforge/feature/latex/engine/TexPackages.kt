@@ -1,0 +1,336 @@
+package dev.markforge.feature.latex.engine
+
+import java.io.BufferedReader
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.net.HttpURLConnection
+
+/**
+ * TeX packages that aren't in the bundled TeX Live set (acmart, IEEEtran, newtx, …), downloaded
+ * from TeX Live when a document needs them and kept on the phone for every later compile.
+ *
+ * Packages come from TeX Live 2023's final package repository ("tlnet-final"), the same release
+ * as the bundled pdfTeX and LaTeX kernel, so they fit together. Only the files pdfTeX can use are
+ * kept (tex/, fonts/ without OpenType/TrueType, bibtex/); documentation and sources are skipped.
+ * They form one extra TEXMF tree ([treeDir]) that the engine mounts after the bundled ones, so a
+ * bundled file always wins over a downloaded one.
+ *
+ * Which package provides a file ("acmart.cls" -> acmart, "LinLibertineT-tlf-t1.tfm" -> libertine)
+ * comes from TeX Live's package database, downloaded once and reduced to an index of file names.
+ */
+class TexPackages(val root: File, private val http: Http = Http()) {
+    val treeDir: File get() = File(root, "texmf-dist")
+    private val indexFile get() = File(root, "index-tl2023.tsv")
+    private val installedDir get() = File(root, "installed")
+
+    /** Fetches URLs; replaced in tests. */
+    open class Http {
+        open fun open(url: String): InputStream {
+            var target = java.net.URI(url).toURL()
+            repeat(6) {
+                val conn = target.openConnection() as HttpURLConnection
+                conn.connectTimeout = 20_000
+                conn.readTimeout = 60_000
+                conn.instanceFollowRedirects = false
+                conn.setRequestProperty("User-Agent", "MarkForge (offline LaTeX for Android)")
+                val code = conn.responseCode
+                if (code in 300..399) {
+                    val location = conn.getHeaderField("Location") ?: throw IOException("Redirect without a location from $target")
+                    conn.disconnect()
+                    target = target.toURI().resolve(location.replace(" ", "%20")).toURL()
+                    return@repeat
+                }
+                if (code != 200) {
+                    conn.disconnect()
+                    throw HttpError(code, target.toString())
+                }
+                return conn.inputStream
+            }
+            throw IOException("Too many redirects for $url")
+        }
+    }
+
+    class HttpError(val code: Int, url: String) : IOException("HTTP $code for $url")
+
+    /** Installed packages, by name. */
+    fun installed(): List<String> = installedDir.listFiles()?.map { it.name.removeSuffix(".txt") }?.sorted().orEmpty()
+
+    /** Files of the extra tree, relative to [treeDir] (what the engine mounts). */
+    fun files(): List<String> {
+        val base = treeDir
+        if (!base.isDirectory) return emptyList()
+        return base.walkTopDown().filter { it.isFile && !it.name.endsWith(".part") }.map { it.relativeTo(base).invariantSeparatorsPath }.sorted().toList()
+    }
+
+    /** Changes whenever packages are added or removed (lets the engine skip re-sending them). */
+    fun version(): String {
+        val names = installed()
+        return if (names.isEmpty()) "" else names.joinToString(",").hashCode().toUInt().toString(16) + "-" + names.size
+    }
+
+    fun sizeBytes(): Long = if (root.isDirectory) root.walkTopDown().filter { it.isFile }.sumOf { it.length() } else 0L
+
+    /** Removes every downloaded package (the index stays). */
+    fun clear() {
+        treeDir.deleteRecursively()
+        installedDir.deleteRecursively()
+    }
+
+    /** The TeX Live package that provides [fileName], or null if TeX Live has no such file. */
+    fun packageFor(fileName: String): String? {
+        ensureIndex()
+        val key = fileName.substringAfterLast('/') + "\t"
+        indexFile.bufferedReader().useLines { lines ->
+            for (line in lines) if (line.startsWith(key)) return line.substringAfter('\t')
+        }
+        return null
+    }
+
+    private fun ensureIndex() {
+        if (indexFile.isFile && indexFile.length() > 0) return
+        root.mkdirs()
+        val tmp = File(root, ".index.part")
+        tryMirrors("tlpkg/texlive.tlpdb.xz") { input ->
+            tmp.bufferedWriter().use { out -> buildIndex(org.tukaani.xz.XZInputStream(input).bufferedReader(), out) }
+        }
+        if (!tmp.renameTo(indexFile)) throw IOException("Couldn't save the TeX Live package index.")
+    }
+
+    /**
+     * Downloads [pkg] and adds its pdfTeX-usable files to the extra tree. Returns how many files
+     * were added. Files the tree already has are kept.
+     */
+    fun install(pkg: String): Int {
+        require(pkg.matches(Regex("[A-Za-z0-9._+-]+"))) { "Bad package name: $pkg" }
+        val added = ArrayList<String>()
+        tryMirrors("archive/$pkg.tar.xz") { input ->
+            added.clear()
+            extractRunfiles(org.tukaani.xz.XZInputStream(input), treeDir, added)
+        }
+        installedDir.mkdirs()
+        File(installedDir, "$pkg.txt").writeText(added.joinToString("\n"))
+        return added.size
+    }
+
+    /** Tries each mirror in turn (a mirror can be down or slow); throws the last error if none works. */
+    private fun tryMirrors(path: String, consume: (InputStream) -> Unit) {
+        var last: IOException? = null
+        for (mirror in MIRRORS) {
+            try {
+                http.open(mirror + path).use { consume(it) }
+                return
+            } catch (e: IOException) {
+                last = e
+            }
+        }
+        throw last ?: IOException("No mirror answered for $path")
+    }
+
+    companion object {
+        /** TeX Live 2023 (matches the bundled engine) first; the current TeX Live as a last resort. */
+        val MIRRORS = listOf(
+            "https://ftp.math.utah.edu/pub/tex/historic/systems/texlive/2023/tlnet-final/",
+            "https://ftp.tu-chemnitz.de/pub/tug/historic/systems/texlive/2023/tlnet-final/",
+            "https://mirrors.tuna.tsinghua.edu.cn/tex-historic-archive/systems/texlive/2023/tlnet-final/",
+            "https://mirror.ctan.org/systems/texlive/tlnet/",
+        )
+
+        /** Parts of texmf-dist pdfTeX + BibTeX can use. */
+        private val KEEP_PREFIXES = listOf("tex/", "fonts/tfm/", "fonts/type1/", "fonts/vf/", "fonts/enc/", "fonts/map/", "bibtex/bst/", "bibtex/csf/", "bibtex/bib/")
+        private val DROP_PREFIXES = listOf("tex/luatex/", "tex/lualatex/", "tex/xetex/", "tex/xelatex/", "tex/context/", "tex/optex/", "fonts/map/dvipdfmx/", "fonts/map/luatex/")
+        private val DROP_EXTENSIONS = setOf("lua", "luc", "otf", "ttf", "ttc", "afm", "mf", "dtx", "ins", "py", "pl", "log", "pdf~")
+
+        /** Per package; a font family archive is far below this. */
+        const val MAX_PACKAGE_BYTES = 200L * 1024 * 1024
+
+        fun keepRunfile(rel: String): Boolean {
+            if (KEEP_PREFIXES.none { rel.startsWith(it) } || DROP_PREFIXES.any { rel.startsWith(it) }) return false
+            val name = rel.substringAfterLast('/')
+            if (name.startsWith(".") || rel.split('/').any { it == ".." || it.isEmpty() }) return false
+            return name.substringAfterLast('.', "").lowercase() !in DROP_EXTENSIONS
+        }
+
+        /** Reduces texlive.tlpdb to "file name<TAB>package" lines for the files [keepRunfile] accepts. */
+        fun buildIndex(tlpdb: BufferedReader, out: Appendable) {
+            var name: String? = null
+            var inRunfiles = false
+            while (true) {
+                val line = tlpdb.readLine() ?: break
+                when {
+                    line.isEmpty() -> { name = null; inRunfiles = false }
+                    line.startsWith("name ") -> {
+                        // Architecture-specific binaries ("foo.x86_64-linux") and collections have no TeX files we want.
+                        name = line.substring(5).trim().takeIf { !it.contains('.') && !it.startsWith("collection-") && !it.startsWith("scheme-") }
+                        inRunfiles = false
+                    }
+                    line.startsWith("runfiles") -> inRunfiles = true
+                    line.startsWith(" ") -> if (inRunfiles && name != null) {
+                        val path = line.trim().substringBefore(' ')
+                        if (path.startsWith("texmf-dist/")) {
+                            val rel = path.removePrefix("texmf-dist/")
+                            if (keepRunfile(rel)) out.append(rel.substringAfterLast('/')).append('\t').append(name).append('\n')
+                        }
+                    }
+                    else -> inRunfiles = false
+                }
+            }
+        }
+
+        /** Unpacks the texmf-dist runtime files of a TeX Live package archive (a tar stream) into [dest]. */
+        fun extractRunfiles(tar: InputStream, dest: File, added: MutableList<String>) {
+            var total = 0L
+            TarReader.forEach(tar) { path, size, isFile, data ->
+                val rel = path.removePrefix("./").takeIf { it.startsWith("texmf-dist/") }?.removePrefix("texmf-dist/") ?: return@forEach
+                if (!isFile || !keepRunfile(rel)) return@forEach
+                total += size
+                if (total > MAX_PACKAGE_BYTES) throw IOException("Package is larger than ${MAX_PACKAGE_BYTES / (1024 * 1024)} MB")
+                val target = File(dest, rel)
+                if (!target.canonicalPath.startsWith(dest.canonicalPath + File.separator)) return@forEach
+                if (target.exists()) return@forEach
+                target.parentFile?.mkdirs()
+                val tmp = File(target.parentFile, target.name + ".part")
+                tmp.outputStream().use { data.copyTo(it) }
+                if (!tmp.renameTo(target)) {
+                    tmp.delete()
+                    throw IOException("Couldn't write $rel")
+                }
+                added += rel
+            }
+        }
+
+        private val FILE_NOT_FOUND = Regex("[Ff]ile `([^'`\\s]+)' not found")
+        private val CANT_FIND = Regex("I can't find file `([^'`\\s]+)'")
+        private val TFM = Regex("=([A-Za-z0-9_.+-]+)(?: at [0-9.]+pt| scaled \\d+)? not loadable: Metric \\(TFM\\) file")
+        private val MKTEX = Regex("(?:Running|running) mktex(?:tfm|pk|mf) ([A-Za-z0-9_.+-]+)")
+        private val TYPE1 = Regex("\\(file ([A-Za-z0-9_.+-]+\\.pf[ab])\\): cannot open Type 1 font")
+        private val BST = Regex("I couldn't open style file ([A-Za-z0-9_.+-]+\\.bst)")
+        private val ENC = Regex("cannot open encoding file for reading[^\\n]*?\\(file ([A-Za-z0-9_.+-]+\\.enc)\\)|\\(file ([A-Za-z0-9_.+-]+\\.enc)\\): cannot open encoding file")
+
+        /** Extensions of files TeX Live provides (not images or bibliographies, which are the user's). */
+        private val FETCHABLE = setOf("sty", "cls", "clo", "def", "cfg", "fd", "ltx", "ldf", "ini", "bst", "tfm", "vf", "pfb", "pfa", "enc", "map", "dict", "lbx", "bbx", "cbx", "csf")
+
+        /**
+         * Files a failed compile couldn't find, in the order they were missed. TeX wraps log lines
+         * at 79 characters, so wrapped lines are joined before matching.
+         */
+        fun missingFiles(log: String): List<String> {
+            val unwrapped = log.replace("\r\n", "\n")
+            val joined = unwrapped.lines().fold(StringBuilder()) { sb, l -> sb.append(l).append(if (l.length == 79) "" else "\n") }.toString()
+            val found = LinkedHashSet<String>()
+            for (text in listOf(joined, unwrapped)) {
+                FILE_NOT_FOUND.findAll(text).forEach { found += it.groupValues[1] }
+                CANT_FIND.findAll(text).forEach { m -> val n = m.groupValues[1]; found += if (n.contains('.')) n else "$n.tex" }
+                TFM.findAll(text).forEach { found += it.groupValues[1] + ".tfm" }
+                MKTEX.findAll(text).forEach { found += it.groupValues[1].substringBefore('.') + ".tfm" }
+                TYPE1.findAll(text).forEach { found += it.groupValues[1] }
+                BST.findAll(text).forEach { found += it.groupValues[1] }
+                ENC.findAll(text).forEach { m -> found += (m.groupValues[1].ifEmpty { m.groupValues[2] }) }
+            }
+            return found.filter { f ->
+                val ext = f.substringAfterLast('.', "").lowercase()
+                // A missing .tex is usually the user's own \input; only library files (TikZ/PGF
+                // "*.code.tex") are fetched.
+                val texLibrary = f.endsWith(".code.tex")
+                (ext in FETCHABLE || texLibrary) && !f.contains('/') && f.isNotBlank()
+            }
+        }
+    }
+}
+
+/** Minimal reader for the ustar/GNU tar streams TeX Live packages come in. */
+object TarReader {
+    fun forEach(input: InputStream, onEntry: (path: String, size: Long, isFile: Boolean, data: InputStream) -> Unit) {
+        val header = ByteArray(512)
+        var longName: String? = null
+        var paxPath: String? = null
+        while (true) {
+            if (!readFully(input, header)) return
+            if (header.all { it.toInt() == 0 }) return
+            val name = cString(header, 0, 100)
+            val size = octal(header, 124, 12)
+            val type = header[156].toInt().toChar()
+            val magic = cString(header, 257, 6)
+            val prefix = if (magic.startsWith("ustar")) cString(header, 345, 155) else ""
+            val path = longName ?: paxPath ?: if (prefix.isNotEmpty()) "$prefix/$name" else name
+            val padded = (size + 511) / 512 * 512
+            when (type) {
+                'L' -> { longName = String(readBytes(input, size.toInt()), Charsets.UTF_8).trimEnd('\u0000'); skip(input, padded - size); continue }
+                'x' -> {
+                    val pax = String(readBytes(input, size.toInt()), Charsets.UTF_8)
+                    paxPath = Regex("\\d+ path=([^\\n]*)\\n").find(pax)?.groupValues?.get(1)
+                    skip(input, padded - size)
+                    continue
+                }
+                'g' -> { skip(input, padded); continue }
+            }
+            longName = null
+            paxPath = null
+            val isFile = type == '0' || type == '\u0000'
+            val body = Bounded(input, size)
+            onEntry(path, size, isFile, body)
+            skip(body, body.remaining)
+            skip(input, padded - size)
+        }
+    }
+
+    private class Bounded(private val input: InputStream, var remaining: Long) : InputStream() {
+        override fun read(): Int {
+            if (remaining <= 0) return -1
+            val b = input.read()
+            if (b >= 0) remaining--
+            return b
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (remaining <= 0) return -1
+            val n = input.read(b, off, minOf(len.toLong(), remaining).toInt())
+            if (n > 0) remaining -= n
+            return n
+        }
+
+        override fun close() = Unit
+    }
+
+    private fun readFully(input: InputStream, buf: ByteArray): Boolean {
+        var off = 0
+        while (off < buf.size) {
+            val n = input.read(buf, off, buf.size - off)
+            if (n < 0) {
+                if (off == 0) return false
+                throw IOException("Truncated tar archive")
+            }
+            off += n
+        }
+        return true
+    }
+
+    private fun readBytes(input: InputStream, n: Int): ByteArray = ByteArray(n).also { if (!readFully(input, it)) throw IOException("Truncated tar archive") }
+
+    private fun skip(input: InputStream, n: Long) {
+        var left = n
+        val buf = ByteArray(8192)
+        while (left > 0) {
+            val r = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+            if (r < 0) throw IOException("Truncated tar archive")
+            left -= r
+        }
+    }
+
+    private fun cString(b: ByteArray, off: Int, len: Int): String {
+        var end = off
+        while (end < off + len && b[end].toInt() != 0) end++
+        return String(b, off, end - off, Charsets.UTF_8)
+    }
+
+    private fun octal(b: ByteArray, off: Int, len: Int): Long {
+        if (b[off].toInt() and 0x80 != 0) {
+            // GNU base-256 size for files over 8 GB (never in TeX Live, but don't misread it).
+            var v = 0L
+            for (i in off + 1 until off + len) v = (v shl 8) or (b[i].toLong() and 0xff)
+            return v
+        }
+        val s = cString(b, off, len).trim()
+        return if (s.isEmpty()) 0L else s.toLong(8)
+    }
+}

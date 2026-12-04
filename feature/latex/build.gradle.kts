@@ -118,6 +118,7 @@ tasks.withType<Test>().configureEach {
     systemProperty("markforge.texbundle", texBundleOut.get().dir("tex").asFile.absolutePath)
     systemProperty("markforge.root", rootProject.projectDir.absolutePath)
     environment("MF_TEX_SMOKE", System.getenv("MF_TEX_SMOKE") ?: "")
+    environment("MF_NET_TEST", System.getenv("MF_NET_TEST") ?: "")
 }
 
 dependencies {
@@ -129,10 +130,12 @@ dependencies {
     implementation(libs.androidx.webkit)
     implementation(libs.androidx.documentfile)
     implementation(libs.brotli.dec)
+    implementation(libs.xz)
     implementation(libs.koin.android)
     implementation(libs.koin.androidx.compose)
     debugImplementation(libs.compose.ui.tooling)
 
     testImplementation(libs.junit)
+    testImplementation("org.apache.commons:commons-compress:1.26.1")
     testImplementation(libs.kotlinx.coroutines.test)
 }

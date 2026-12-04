@@ -187,7 +187,7 @@ fun LatexProjectScreen(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     )
                 }
-                EngineBanner(engine, progress, state.compiling, state.compileStartedAt, onRestart = viewModel::restartEngine)
+                EngineBanner(engine, state.fetching ?: progress, state.compiling, state.compileStartedAt, onRestart = viewModel::restartEngine)
 
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     if (wide) {

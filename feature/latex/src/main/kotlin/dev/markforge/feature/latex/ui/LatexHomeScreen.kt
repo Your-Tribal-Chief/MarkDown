@@ -28,6 +28,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -65,6 +66,8 @@ fun LatexHomeScreen(
     var deleting by remember { mutableStateOf<LatexProject?>(null) }
     var exporting by remember { mutableStateOf<LatexProject?>(null) }
     val importing by viewModel.importing.collectAsStateWithLifecycle()
+    val packagesInfo by viewModel.packagesInfo.collectAsStateWithLifecycle()
+    var clearingPackages by remember { mutableStateOf(false) }
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) viewModel.importFolder(uri, onOpenProject)
     }
@@ -112,6 +115,7 @@ fun LatexHomeScreen(
             message?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp))
             }
+            PackagesRow(packagesInfo, onToggle = viewModel::setAutoDownload, onClear = { clearingPackages = true })
         }
         val list = projects
         if (list != null && list.isEmpty()) {
@@ -178,6 +182,15 @@ fun LatexHomeScreen(
             renaming = null
         }
     }
+    if (clearingPackages) {
+        AlertDialog(
+            onDismissRequest = { clearingPackages = false },
+            title = { Text("Remove downloaded packages?") },
+            text = { Text("${packagesInfo.names.size} TeX packages downloaded from TeX Live are removed. They are downloaded again when a document needs them.") },
+            confirmButton = { TextButton(onClick = { viewModel.clearPackages(); clearingPackages = false }) { Text("Remove") } },
+            dismissButton = { TextButton(onClick = { clearingPackages = false }) { Text("Cancel") } },
+        )
+    }
     deleting?.let { p ->
         AlertDialog(
             onDismissRequest = { deleting = null },
@@ -186,6 +199,38 @@ fun LatexHomeScreen(
             confirmButton = { TextButton(onClick = { viewModel.delete(p); deleting = null }) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
         )
+    }
+}
+
+/** Missing-package downloads: on/off, and what has been downloaded so far. */
+@Composable
+private fun PackagesRow(info: LatexHomeViewModel.PackagesInfo, onToggle: (Boolean) -> Unit, onClear: () -> Unit) {
+    Column(Modifier.padding(horizontal = 22.dp, vertical = 4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Download missing packages", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "When a document needs a class or package that isn't built in (acmart, IEEEtran, …), " +
+                        "it is downloaded from TeX Live once and then works offline.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = info.autoDownload, onCheckedChange = onToggle)
+        }
+        if (info.names.isNotEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Downloaded: ${info.names.joinToString()} (%.1f MB)".format(info.bytes / 1e6),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                TextButton(onClick = onClear) { Text("Remove") }
+            }
+        }
     }
 }
 

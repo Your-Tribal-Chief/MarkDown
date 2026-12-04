@@ -57,7 +57,7 @@ sealed interface EngineStatus {
  * runs until it is done, and [cancel] stops it at once. Documents that outgrow TeX's default
  * memory are recompiled with larger limits automatically (markforge_tex.js).
  */
-class TexEngine(private val appContext: Context) {
+class TexEngine(private val appContext: Context, val packages: TexPackages) {
     private val main = Handler(Looper.getMainLooper())
     private val _status = MutableStateFlow<EngineStatus>(EngineStatus.Idle)
     val status: StateFlow<EngineStatus> = _status.asStateFlow()
@@ -94,6 +94,8 @@ class TexEngine(private val appContext: Context) {
         WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", AssetHandler(appContext))
             .addPathHandler("/project/", ProjectHandler { projectDir })
+            // Packages downloaded on the phone (TexPackages), mounted as an extra TEXMF tree.
+            .addPathHandler("/extra/", ProjectHandler { packages.treeDir })
             .build()
     }
 
@@ -189,7 +191,7 @@ class TexEngine(private val appContext: Context) {
         projectDir = dir.canonicalFile
         pending = job
         _progress.value = "Compiling"
-        val manifest = CompileManifest.toJson(entries, mainFile, maxPasses)
+        val manifest = CompileManifest.toJson(entries, mainFile, maxPasses, packages.files(), packages.version())
         withContext(Dispatchers.Main) {
             webView?.evaluateJavascript("mfCompile(${job.id}, ${Json.encodeToString(String.serializer(), manifest)})", null)
                 ?: job.done.complete("""{"exitCode":-1,"error":"The TeX engine isn't running."}""")

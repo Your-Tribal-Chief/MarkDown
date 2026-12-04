@@ -74,7 +74,7 @@ There is no server and no fake HTML-to-PDF step: MarkForge runs **pdfTeX 1.40.25
 
 **Limitations, honestly stated**
 - pdfLaTeX only (no XeLaTeX/LuaLaTeX), so system fonts via `fontspec` aren't available.
-- Packages outside the bundled sets (for example `IEEEtran`, `pgfplots`, `minted`) aren't available offline; drop their `.sty`/`.cls` into the project folder (or import a folder containing them) to use them.
+- Packages outside the bundled sets (for example `acmart`, `IEEEtran`, `pgfplots`) are **downloaded automatically** the first time a document needs them: when a compile stops with *File `x.cls' not found* (or a missing font, `.bst`, …), `TexPackages` finds the TeX Live package that provides the file in TeX Live 2023's package database, downloads it from the TeX Live 2023 final repository (the same release as the engine), keeps only what pdfTeX can use, adds font map lines to `pdftex.map`, and compiles again, repeating until the document compiles (acmart and its Libertine/newtx/Inconsolata fonts take a few rounds). Downloaded packages stay on the phone and work offline; the LaTeX tab shows them and can remove them, and downloading can be switched off. Without a connection the compile reports which package is missing. `minted` still can't work (it needs Python).
 - Fonts that only exist as METAFONT sources can't be generated on the phone; use `\usepackage[T1]{fontenc}` + `\usepackage{lmodern}` (all templates do, and the error list suggests it).
 - The first compile loads TeX Live into memory and takes noticeably longer; large documents (especially TikZ-heavy Beamer decks) can take tens of seconds on a phone. The engine's WebView can use several hundred MB of RAM; if Android stops it, MarkForge says so and restarts it on the next compile.
 

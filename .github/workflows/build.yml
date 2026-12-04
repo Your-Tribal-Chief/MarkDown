@@ -62,6 +62,8 @@ jobs:
       GRADLE: ./gradlew --no-daemon --stacktrace -Dorg.gradle.jvmargs=-Xmx4g
       # Runs the real on-device-engine compile test (headless Chrome + the shipped WASM assets).
       MF_TEX_SMOKE: '1'
+      # Downloads a real package from TeX Live 2023 (TexPackagesTest.downloadsARealPackage).
+      MF_NET_TEST: '1'
       MARKFORGE_KEYSTORE_B64: ${{ secrets.MARKFORGE_KEYSTORE_B64 }}
       MARKFORGE_KEYSTORE_PASSWORD: ${{ secrets.MARKFORGE_KEYSTORE_PASSWORD }}
       MARKFORGE_KEY_ALIAS: ${{ secrets.MARKFORGE_KEY_ALIAS }}

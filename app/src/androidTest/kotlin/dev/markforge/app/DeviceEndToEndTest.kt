@@ -152,6 +152,35 @@ class DeviceEndToEndTest {
         assertTrue("BibTeX didn't run:\n" + log.takeLast(2000), log.contains("bibtex8"))
     }
 
+    /**
+     * The reported problem: an ACM paper (acmart.cls isn't bundled) failed with "File `acmart.cls'
+     * not found". The class, and the fonts it needs (Libertine, newtx, Inconsolata), are downloaded
+     * from TeX Live during the compile, and the paper compiles.
+     */
+    @Test fun missingClassAndFontsAreDownloadedFromTexLive() {
+        store.create(
+            "ACM paper",
+            mapOf(
+                "main.tex" to (
+                    "\\documentclass[sigconf]{acmart}\n\\begin{document}\n\\title{On-device test}\n" +
+                        "\\author{Ada Lovelace}\n\\affiliation{\\institution{BUET}\\city{Dhaka}\\country{Bangladesh}}\n" +
+                        "\\begin{abstract}A short abstract.\\end{abstract}\n\\maketitle\n\\section{Introduction}\n" +
+                        "Text, \\texttt{code} and math \$x^2 + \\alpha\$.\n\\end{document}\n"
+                    ).toByteArray(),
+            ),
+        )
+        openProjectAndCompile("ACM paper")
+        waitOrExplain(900_000) {
+            compose.onAllNodes(hasText("PDF ready", substring = true)).fetchSemanticsNodes().isNotEmpty() ||
+                compose.onAllNodes(hasText("error", substring = true) and hasClickAction()).fetchSemanticsNodes().isNotEmpty()
+        }
+        val project = store.get("ACM paper")!!
+        val log = File(project.rootPath, "main.log").takeIf { it.isFile }?.readText().orEmpty()
+        val packages = org.koin.core.context.GlobalContext.get().get<dev.markforge.feature.latex.engine.TexPackages>()
+        assertTrue("acmart wasn't downloaded: ${packages.installed()}\n" + log.takeLast(3000), "acmart" in packages.installed())
+        assertTrue("no PDF; downloaded ${packages.installed()}. Log:\n" + log.takeLast(4000), File(project.rootPath, "main.pdf").isFile)
+    }
+
     /** Stop ends a compile that would never finish, and the engine compiles again afterwards. */
     @Test fun stopInterruptsALongCompile() {
         store.create("Forever", mapOf("main.tex" to "\\documentclass{article}\n\\begin{document}\n\\loop\\iftrue\\repeat\n\\end{document}\n".toByteArray()))

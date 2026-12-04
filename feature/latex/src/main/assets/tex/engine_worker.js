@@ -22,6 +22,7 @@ var nextFetch = 0;
 var fetches = {};
 var tex = null;
 var started = null; // resolves when the engine is ready (or failed to start)
+var extrasSet = Promise.resolve(); // resolves when the latest downloaded packages are handed over
 
 function say(text) { postMessage({ type: 'print', text: String(text).slice(0, 400) }); }
 
@@ -65,6 +66,7 @@ async function compile(m) {
   try {
     // A compile can arrive while a restarted engine is still loading: wait for it.
     await started;
+    await extrasSet;
     if (!tex) throw new Error('The TeX engine failed to start.');
     var res = await tex.compile(m.files, m.main, { maxPasses: m.maxPasses || 4 });
     var pdf = res.pdf || null;
@@ -96,6 +98,8 @@ self.onmessage = function (e) {
     else f.resolve(new Response(m.body, { status: m.status, headers: { 'Content-Type': m.contentType || 'application/octet-stream' } }));
   } else if (m.type === 'init') {
     started = init(m.base);
+  } else if (m.type === 'extras') {
+    extrasSet = (started || Promise.resolve()).then(function () { if (tex) tex.setExtras(m.files, m.version); });
   } else if (m.type === 'compile') {
     compile(m);
   }
