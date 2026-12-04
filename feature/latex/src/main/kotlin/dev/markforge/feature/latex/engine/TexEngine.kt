@@ -70,6 +70,12 @@ class TexEngine(private val appContext: Context, val packages: TexPackages) {
     fun recentLog(): List<String> = synchronized(recent) { recent.toList() }
 
     private fun note(line: String) {
+        // BusyTeX repeats "still waiting on run dependencies" every 10 s while a package loads;
+        // keep it out of the short diagnostics buffer so it can't push out the real cause.
+        if (line.contains("still waiting on run dependencies") || line.contains("stderr: dependency:") || line.contains("(end of list)")) {
+            android.util.Log.d(TAG, line)
+            return
+        }
         android.util.Log.i(TAG, line)
         synchronized(recent) {
             recent.addLast(line.take(300))
@@ -328,7 +334,7 @@ class TexEngine(private val appContext: Context, val packages: TexPackages) {
             val stream = runCatching { context.assets.open(path) }.getOrNull()
                 ?: runCatching {
                     TimedStream(org.brotli.dec.BrotliInputStream(context.assets.open("$path.br"), 1 shl 16), path.substringAfterLast('/'))
-                }.getOrNull()
+                }.onFailure { note("couldn't open $path.br: $it") }.getOrNull()
                 ?: return null
             return WebResourceResponse(mimeOf(path), null, stream)
         }
@@ -339,6 +345,10 @@ class TexEngine(private val appContext: Context, val packages: TexPackages) {
         private val started = System.currentTimeMillis()
         private var bytes = 0L
         private var reported = false
+
+        init {
+            note("serving $name from Brotli")
+        }
 
         override fun read(): Int {
             val r = try {

@@ -31,7 +31,7 @@ self.fetch = function (input) {
   var url = new URL(typeof input === 'string' ? input : input.url, BASE).href;
   return new Promise(function (resolve, reject) {
     var id = ++nextFetch;
-    fetches[id] = { resolve: resolve, reject: reject };
+    fetches[id] = { resolve: resolve, reject: function (e) { say('fetch failed: ' + url + ': ' + (e && e.message || e)); reject(e); } };
     postMessage({ type: 'fetch', id: id, url: url });
   });
 };

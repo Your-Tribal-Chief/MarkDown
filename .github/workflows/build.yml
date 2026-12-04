@@ -162,6 +162,23 @@ jobs:
             MarkForge-*.apk
           if-no-files-found: error
 
+      # The download-and-compile check (PackageDownloadCompileTest): logs and the packages it fetched.
+      - name: Collect the TeX package download check
+        if: always()
+        run: |
+          D=feature/latex/build/texpkg-check
+          if [ -d "$D" ]; then
+            { echo "===== TeX package download check"; cat "$D/report.txt" 2>/dev/null; } >> report-build.txt
+            tar czf texpkg-check.tgz -C "$D" . || true
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: report-texpkg
+          path: texpkg-check.tgz
+          if-no-files-found: ignore
+
       - name: Report failure details
         if: failure()
         run: python3 .github/scripts/annotate_failures.py build-log.txt | tee -a report-build.txt
@@ -355,6 +372,7 @@ jobs:
           } > ci-status.txt
           cat ci-status.txt
           FILES="ci-status.txt"
+          if [ -f texpkg-check.tgz ]; then FILES="$FILES texpkg-check.tgz"; fi
           if [ -d screenshots ] && ls screenshots/*.png >/dev/null 2>&1; then (cd screenshots && zip -q ../screens.zip *.png); FILES="$FILES screens.zip"; fi
           gh release delete "$TAG" --repo "$REPO" --yes --cleanup-tag 2>/dev/null || true
           gh release create "$TAG" $FILES --repo "$REPO" --target "${{ needs.apply.outputs.sha || github.sha }}" --prerelease \
