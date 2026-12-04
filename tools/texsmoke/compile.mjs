@@ -19,8 +19,19 @@ function walk(dir, base = dir) {
   }).sort();
 }
 
+
+function extraBundle(dir) {
+  const list = walk(dir);
+  let offset = 0;
+  const index = list.map(p => { const size = fs.statSync(path.join(dir, p)).size; const e = [p, offset, size]; offset += size; return e; });
+  const json = Buffer.from(JSON.stringify(index), 'utf8');
+  const head = Buffer.alloc(4); head.writeUInt32BE(json.length, 0);
+  return Buffer.concat([head, json, ...list.map(p => fs.readFileSync(path.join(dir, p)))]);
+}
+
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent(req.url.split('?')[0]);
+  if (url === '/extra/.bundle') { res.writeHead(200); res.end(extraBundle(extraDir)); return; }
   let file = null;
   if (url.startsWith('/assets/tex/')) {
     const name = url.slice('/assets/tex/'.length);

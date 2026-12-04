@@ -99,7 +99,9 @@ self.onmessage = function (e) {
   } else if (m.type === 'init') {
     started = init(m.base);
   } else if (m.type === 'extras') {
-    extrasSet = (started || Promise.resolve()).then(function () { if (tex) tex.setExtras(m.files, m.version); });
+    var bytes = new Uint8Array(m.buffer);
+    var files = m.index.map(function (e) { return { path: e[0], contents: bytes.subarray(m.base + e[1], m.base + e[1] + e[2]) }; });
+    extrasSet = (started || Promise.resolve()).then(function () { if (tex) tex.setExtras(files, m.version); });
   } else if (m.type === 'compile') {
     compile(m);
   }

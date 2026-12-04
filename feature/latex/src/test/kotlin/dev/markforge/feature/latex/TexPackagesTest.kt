@@ -39,6 +39,16 @@ class TexPackagesTest {
         )
     }
 
+    @Test fun aMissingTexFileIsFetchedOnlyWhenAPackageAskedForIt() {
+        val fromPackage = "(./main.tex (/mfextra/texmf-dist/tex/latex/newtx/newtxmath.sty (/texlive/texmf-dist/tex/latex/base/ifthen.sty)\n" +
+            "! LaTeX Error: File `binhex.tex' not found.\n"
+        assertEquals(listOf("binhex.tex"), TexPackages.missingFiles(fromPackage))
+        val fromProject = "(./main.tex (/texlive/texmf-dist/tex/latex/base/article.cls (/texlive/texmf-dist/tex/latex/base/size10.clo))\n" +
+            "(./chapters/one.tex\n! LaTeX Error: File `chapter2.tex' not found.\n"
+        assertTrue(TexPackages.missingFiles(fromProject).isEmpty())
+        assertTrue(TexPackages.missingFiles("(./main.tex\n! LaTeX Error: File `intro.tex' not found.").isEmpty())
+    }
+
     @Test fun classesThatOnlyWarnAreUnderstood() {
         // acmart checks with \IfFileExists and falls back with a warning instead of an error.
         val log = """

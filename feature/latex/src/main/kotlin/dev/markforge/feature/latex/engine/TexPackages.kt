@@ -63,6 +63,40 @@ class TexPackages(val root: File, private val http: Http = Http()) {
         return base.walkTopDown().filter { it.isFile && !it.name.endsWith(".part") }.map { it.relativeTo(base).invariantSeparatorsPath }.sorted().toList()
     }
 
+    /**
+     * Every file of the extra tree as one stream, so the engine reads thousands of small files
+     * (a font package has hundreds) with a single request:
+     * [4-byte big-endian length of the index][index JSON: [[path, offset, size], …]][file bytes…]
+     */
+    fun bundleStream(): InputStream {
+        val base = treeDir
+        val list = files()
+        var offset = 0L
+        val index = StringBuilder("[")
+        val sizes = list.map { File(base, it).length() }
+        list.forEachIndexed { i, path ->
+            if (i > 0) index.append(',')
+            index.append("[\"").append(path.replace("\\", "\\\\").replace("\"", "\\\"")).append("\",").append(offset).append(',').append(sizes[i]).append(']')
+            offset += sizes[i]
+        }
+        index.append(']')
+        val json = index.toString().toByteArray(Charsets.UTF_8)
+        val header = java.nio.ByteBuffer.allocate(4).putInt(json.size).array() + json
+        val parts = sequenceOf<() -> InputStream>({ header.inputStream() }) + list.asSequence().mapIndexed { i, path ->
+            {
+                // Exactly the indexed size, even if a file changed meanwhile.
+                val f = File(base, path)
+                val data = if (f.isFile) f.readBytes() else ByteArray(0)
+                ByteArray(sizes[i].toInt()).also { data.copyInto(it, 0, 0, minOf(data.size, it.size)) }.inputStream()
+            }
+        }
+        val iterator = parts.iterator()
+        return java.io.SequenceInputStream(object : java.util.Enumeration<InputStream> {
+            override fun hasMoreElements() = iterator.hasNext()
+            override fun nextElement() = iterator.next()()
+        })
+    }
+
     /** Changes whenever packages are added or removed (lets the engine skip re-sending them). */
     fun version(): String {
         val names = installed()
@@ -226,6 +260,30 @@ class TexPackages(val root: File, private val http: Http = Http()) {
         private val ENC = Regex("cannot open encoding file for reading[^\\n]*?\\(file ([A-Za-z0-9_.+-]+\\.enc)\\)|\\(file ([A-Za-z0-9_.+-]+\\.enc)\\): cannot open encoding file")
 
         /**
+         * Whether the file TeX was reading at [pos] is one of the TeX distribution's ("(/…") rather
+         * than the project's ("(./…"), from the "(file … )" nesting TeX writes to the log.
+         */
+        fun requestedByDistribution(log: String, pos: Int): Boolean {
+            val stack = ArrayList<Boolean>()
+            var i = 0
+            while (i < pos) {
+                val c = log[i]
+                if (c == '(') {
+                    val rest = log.substring(i + 1, minOf(log.length, i + 3))
+                    when {
+                        rest.startsWith("./") || rest.startsWith("..") -> stack += false
+                        rest.startsWith("/") -> stack += true
+                        else -> stack += stack.lastOrNull() ?: false // "(text)" in a message: no file
+                    }
+                } else if (c == ')' && stack.isNotEmpty()) {
+                    stack.removeAt(stack.size - 1)
+                }
+                i++
+            }
+            return stack.lastOrNull() == true
+        }
+
+        /**
          * Packages a failed compile needs that no file name points to. pdfTeX can't make bitmap
          * fonts on the phone, so T1-encoded Computer Modern (\\usepackage[T1]{fontenc} without
          * lmodern) needs the scalable cm-super fonts.
@@ -251,7 +309,12 @@ class TexPackages(val root: File, private val http: Http = Http()) {
             val joined = unwrapped.lines().fold(StringBuilder()) { sb, l -> sb.append(l).append(if (l.length == 79) "" else "\n") }.toString()
             val found = LinkedHashSet<String>()
             for (text in listOf(joined, unwrapped, joined.replace(CONTINUATION, " "))) {
-                FILE_NOT_FOUND.findAll(text).forEach { found += it.groupValues[1] }
+                FILE_NOT_FOUND.findAll(text).forEach { m ->
+                    val name = m.groupValues[1]
+                    // A missing .tex is usually the user's own \input; fetch it only when a file of
+                    // the TeX distribution asked for it (newtx's \input binhex.tex).
+                    if (!name.endsWith(".tex") || name.endsWith(".code.tex") || requestedByDistribution(text, m.range.first)) found += name
+                }
                 CANT_FIND.findAll(text).forEach { m -> val n = m.groupValues[1]; found += if (n.contains('.')) n else "$n.tex" }
                 TFM.findAll(text).forEach { found += it.groupValues[1] + ".tfm" }
                 MKTEX.findAll(text).forEach { found += it.groupValues[1].substringBefore('.') + ".tfm" }
@@ -262,9 +325,8 @@ class TexPackages(val root: File, private val http: Http = Http()) {
             }
             return found.filter { f ->
                 val ext = f.substringAfterLast('.', "").lowercase()
-                // A missing .tex is usually the user's own \input; only library files (TikZ/PGF
-                // "*.code.tex") are fetched.
-                val texLibrary = f.endsWith(".code.tex")
+                // .tex files reach here only when a distribution file asked for them (see above).
+                val texLibrary = f.endsWith(".tex")
                 (ext in FETCHABLE || texLibrary) && !f.contains('/') && f.isNotBlank()
             }
         }

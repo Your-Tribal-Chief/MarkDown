@@ -101,7 +101,9 @@ class TexEngine(private val appContext: Context, val packages: TexPackages) {
             .addPathHandler("/assets/", AssetHandler(appContext))
             .addPathHandler("/project/", ProjectHandler { projectDir })
             // Packages downloaded on the phone (TexPackages), mounted as an extra TEXMF tree.
-            .addPathHandler("/extra/", ProjectHandler { packages.treeDir })
+            .addPathHandler("/extra/", WebViewAssetLoader.PathHandler { path ->
+                if (path == ".bundle") WebResourceResponse("application/octet-stream", null, packages.bundleStream()) else null
+            })
             .build()
     }
 

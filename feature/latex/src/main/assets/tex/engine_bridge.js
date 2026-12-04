@@ -111,14 +111,14 @@
       // Packages downloaded on the phone: sent to the worker once per set (they can be large).
       var ex = m.extras || { version: '', files: [] };
       if (ex.version !== extrasSent) {
-        var extras = await Promise.all(ex.files.map(function (p) {
-          return fetch('/extra/' + p.split('/').map(encodeURIComponent).join('/')).then(function (r) {
-            if (!r.ok) throw new Error('Could not read downloaded package file ' + p + ' (' + r.status + ')');
-            return r.arrayBuffer();
-          }).then(function (b) { return { path: p, contents: new Uint8Array(b) }; });
-        }));
+        // One request for all of them: [u32 index length][index JSON [[path, offset, size]…]][bytes]
+        var r = await fetch('/extra/.bundle');
+        if (!r.ok) throw new Error('Could not read the downloaded packages (' + r.status + ')');
+        var buf = await r.arrayBuffer();
+        var n = new DataView(buf).getUint32(0, false);
+        var index = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n)));
         if (!current || current.jobId !== jobId) return;
-        worker.postMessage({ type: 'extras', version: ex.version, files: extras }, extras.map(function (f) { return f.contents.buffer; }));
+        worker.postMessage({ type: 'extras', version: ex.version, index: index, base: 4 + n, buffer: buf }, [buf]);
         extrasSent = ex.version;
       }
       var transfer = files.filter(function (f) { return f.contents instanceof Uint8Array; }).map(function (f) { return f.contents.buffer; });

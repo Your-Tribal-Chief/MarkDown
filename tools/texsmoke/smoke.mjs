@@ -14,8 +14,26 @@ const templatesDir = path.join(here, '..', '..', 'feature', 'latex', 'src', 'mai
 const types = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html', '.json': 'application/json' };
 const fixturesDir = path.join(here, 'fixtures');
 
+function walk(dir, base = dir) {
+  if (!dir || !fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => {
+    const p = path.join(dir, e.name);
+    return e.isDirectory() ? walk(p, base) : [path.relative(base, p).split(path.sep).join('/')];
+  }).sort();
+}
+
+function extraBundle(dir) {
+  const list = walk(dir);
+  let offset = 0;
+  const index = list.map(p => { const size = fs.statSync(path.join(dir, p)).size; const e = [p, offset, size]; offset += size; return e; });
+  const json = Buffer.from(JSON.stringify(index), 'utf8');
+  const head = Buffer.alloc(4); head.writeUInt32BE(json.length, 0);
+  return Buffer.concat([head, json, ...list.map(p => fs.readFileSync(path.join(dir, p)))]);
+}
+
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent(req.url.split('?')[0]);
+  if (url === '/extra/.bundle') { res.writeHead(200); res.end(extraBundle(path.join(fixturesDir, 'extra'))); return; }
   let file = null;
   if (url === '/smoke.html') file = path.join(here, 'smoke.html');
   else if (url.startsWith('/fixtures/')) file = path.join(here, url);
