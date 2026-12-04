@@ -41,8 +41,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,6 +97,30 @@ fun LatexProjectScreen(
     val exportPdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { it?.let(viewModel::exportPdf) }
     val exportZip = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { it?.let(viewModel::exportZip) }
 
+    // System pickers live here, not in the files sheet: their results then arrive even if the sheet
+    // was closed meanwhile. pickFor remembers which project folder the picker was opened for.
+    var pickFor by rememberSaveable { mutableStateOf("") }
+    val importImage = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { viewModel.importImage(it, pickFor.ifEmpty { "images" }) }
+    }
+    val importFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        viewModel.importFiles(uris, pickFor)
+    }
+    val importFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        uri?.let { viewModel.importFolder(it, pickFor) }
+    }
+    val importZip = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { viewModel.importZip(it, pickFor) }
+    }
+    val pickers = remember {
+        Pickers(
+            image = { folder -> pickFor = folder; importImage.launch(arrayOf("image/png", "image/jpeg", "image/webp", "application/pdf")) },
+            files = { folder -> pickFor = folder; importFiles.launch(arrayOf("*/*")) },
+            folder = { folder -> pickFor = folder; importFolder.launch(null) },
+            zip = { folder -> pickFor = folder; importZip.launch(dev.markforge.feature.latex.project.ZipSupport.ZIP_TYPES) },
+        )
+    }
+
     LaunchedEffect(state.message) {
         if (state.message != null) {
             delay(4000)
@@ -104,7 +130,10 @@ fun LatexProjectScreen(
     // Show the PDF after a successful compile; show the errors after a failed one.
     LaunchedEffect(state.result) {
         val r = state.result ?: return@LaunchedEffect
-        if (r.success) pane = Pane.PDF else diagnosticsOpen = true
+        when {
+            r.success -> pane = Pane.PDF
+            !r.stopped -> diagnosticsOpen = true
+        }
     }
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -120,7 +149,7 @@ fun LatexProjectScreen(
                         onBack = onBack,
                     ) {
                         dev.markforge.core.designsystem.component.GlassToolbarIcon(MarkForgeIcons.FolderOpen, "Project files", { filesOpen = true })
-                        CompileButton(engine, state.compiling, onCompile = viewModel::compile)
+                        CompileButton(engine, state.compiling, onCompile = viewModel::compile, onStop = viewModel::stopCompile)
                         Box {
                             dev.markforge.core.designsystem.component.GlassToolbarIcon(MarkForgeIcons.More, "More options", { menu = true })
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -158,7 +187,7 @@ fun LatexProjectScreen(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     )
                 }
-                EngineBanner(engine, progress, state.compiling)
+                EngineBanner(engine, progress, state.compiling, state.compileStartedAt, onRestart = viewModel::restartEngine)
 
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     if (wide) {
@@ -193,7 +222,7 @@ fun LatexProjectScreen(
 
     if (filesOpen) {
         ModalBottomSheet(onDismissRequest = { filesOpen = false }) {
-            FilesSheet(state, viewModel, onOpened = { filesOpen = false; pane = Pane.SOURCE })
+            FilesSheet(state, viewModel, pickers, onOpened = { filesOpen = false; pane = Pane.SOURCE })
         }
     }
     if (diagnosticsOpen && state.result != null) {
@@ -207,31 +236,63 @@ fun LatexProjectScreen(
     }
 }
 
+/** Pickers for adding files to a project folder ("" = the project root). */
+private class Pickers(
+    val image: (String) -> Unit,
+    val files: (String) -> Unit,
+    val folder: (String) -> Unit,
+    val zip: (String) -> Unit,
+)
+
 @Composable
-private fun CompileButton(engine: EngineStatus, compiling: Boolean, onCompile: () -> Unit) {
+private fun CompileButton(engine: EngineStatus, compiling: Boolean, onCompile: () -> Unit, onStop: () -> Unit) {
     if (compiling) {
-        Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            TextButton(onClick = onStop) { Text("Stop", fontWeight = FontWeight.SemiBold, color = Color(0xFFD9534F)) }
+        }
     } else {
-        TextButton(onClick = onCompile, enabled = engine is EngineStatus.Ready) {
+        // After a failure, Compile starts a fresh engine and compiles.
+        TextButton(onClick = onCompile, enabled = engine is EngineStatus.Ready || engine is EngineStatus.Failed) {
             Text("Compile", fontWeight = FontWeight.SemiBold)
         }
     }
 }
 
 @Composable
-private fun EngineBanner(engine: EngineStatus, progress: String?, compiling: Boolean) {
+private fun EngineBanner(engine: EngineStatus, progress: String?, compiling: Boolean, startedAt: Long?, onRestart: () -> Unit) {
+    // Ticks once a second while compiling, so long compiles show they are still going.
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    if (compiling && startedAt != null) {
+        LaunchedEffect(startedAt) {
+            while (true) {
+                now = System.currentTimeMillis()
+                delay(1000)
+            }
+        }
+    }
     val text = when {
-        compiling -> progress ?: "Compiling"
-        engine is EngineStatus.Loading -> "Starting the TeX engine. The first start loads TeX Live into memory and can take a while."
+        compiling -> (progress ?: "Compiling") + (startedAt?.let { " \u00b7 " + formatElapsed(now - it) } ?: "") +
+            ". No time limit: large documents take as long as they need."
+        engine is EngineStatus.Loading -> progress?.takeIf { it.startsWith("Restarting") }
+            ?: "Starting the TeX engine. The first start loads TeX Live into memory and can take a while."
         engine is EngineStatus.Failed -> engine.message
         else -> null
     } ?: return
-    Text(
-        text,
-        style = MaterialTheme.typography.bodySmall,
-        color = if (engine is EngineStatus.Failed) Color(0xFFD9534F) else MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-    )
+    Row(Modifier.padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (engine is EngineStatus.Failed && !compiling) Color(0xFFD9534F) else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        if (engine is EngineStatus.Failed && !compiling) TextButton(onClick = onRestart) { Text("Restart engine") }
+    }
+}
+
+private fun formatElapsed(ms: Long): String {
+    val s = (ms / 1000).coerceAtLeast(0)
+    return "%d:%02d".format(s / 60, s % 60)
 }
 
 @Composable
@@ -372,32 +433,23 @@ private fun DiagnosticRow(d: CompileError, mainFile: String?, onJump: (CompileEr
 private fun folderLabel(folder: String) = if (folder.isEmpty()) "project root" else "$folder/"
 
 @Composable
-private fun FilesSheet(state: ProjectUiState, viewModel: LatexProjectViewModel, onOpened: () -> Unit) {
+private fun FilesSheet(state: ProjectUiState, viewModel: LatexProjectViewModel, pickers: Pickers, onOpened: () -> Unit) {
     // The folder new files, new folders and imports go into. Tap a folder to choose it.
-    var target by remember { mutableStateOf("") }
+    var target by rememberSaveable { mutableStateOf("") }
+    // Folders whose contents are hidden (all folders start open).
+    var collapsed by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var newFileIn by remember { mutableStateOf<String?>(null) }
     var newFolderIn by remember { mutableStateOf<String?>(null) }
     var renaming by remember { mutableStateOf<LatexFile?>(null) }
     var deleting by remember { mutableStateOf<LatexFile?>(null) }
-    // System pickers return asynchronously, so remember which folder each one was opened for.
-    var pickFor by remember { mutableStateOf("") }
-    val importImage = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let { viewModel.importImage(it, pickFor.ifEmpty { "images" }) }
-    }
-    val importFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        viewModel.importFiles(uris, pickFor)
-    }
-    val importFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        uri?.let { viewModel.importFolder(it, pickFor) }
-    }
     val folders = remember(state.files) { state.files.filter { it.isDirectory }.map { it.relativePath }.toSet() }
     if (target.isNotEmpty() && target !in folders) target = ""
+    val visible = remember(state.files, collapsed) {
+        state.files.filter { f -> collapsed.none { c -> f.relativePath.startsWith("$c/") } }
+    }
 
     fun newFile(folder: String) { newFileIn = folder }
     fun newFolder(folder: String) { newFolderIn = folder }
-    fun pickImage(folder: String) { pickFor = folder; importImage.launch(arrayOf("image/png", "image/jpeg", "image/webp", "application/pdf")) }
-    fun pickFiles(folder: String) { pickFor = folder; importFiles.launch(arrayOf("*/*")) }
-    fun pickFolder(folder: String) { pickFor = folder; importFolder.launch(null) }
 
     Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
         Text("Files", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
@@ -413,9 +465,10 @@ private fun FilesSheet(state: ProjectUiState, viewModel: LatexProjectViewModel, 
         LazyRow(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             item { GlassPillButton("New file", { newFile(target) }, icon = MarkForgeIcons.Add) }
             item { GlassPillButton("New folder", { newFolder(target) }, icon = MarkForgeIcons.FolderOpen) }
-            item { GlassPillButton("Import files", { pickFiles(target) }) }
-            item { GlassPillButton("Import folder", { pickFolder(target) }) }
-            item { GlassPillButton("Add image", { pickImage(target) }) }
+            item { GlassPillButton("Upload files", { pickers.files(target) }) }
+            item { GlassPillButton("Upload folder", { pickers.folder(target) }) }
+            item { GlassPillButton("Upload .zip", { pickers.zip(target) }) }
+            item { GlassPillButton("Add image", { pickers.image(target) }) }
         }
         state.busy?.let {
             Row(Modifier.padding(horizontal = 24.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -425,15 +478,22 @@ private fun FilesSheet(state: ProjectUiState, viewModel: LatexProjectViewModel, 
             }
         }
         LazyColumn(Modifier.heightIn(max = 520.dp)) {
-            items(state.files, key = { it.relativePath }) { f ->
+            items(visible, key = { it.relativePath }) { f ->
                 FileRow(
                     file = f,
                     isMain = f.relativePath == state.project?.mainFile,
                     isOpen = f.relativePath == state.openFile,
                     isTarget = f.isDirectory && f.relativePath == target,
+                    isCollapsed = f.isDirectory && f.relativePath in collapsed,
+                    onToggle = {
+                        collapsed = if (f.relativePath in collapsed) collapsed - f.relativePath else collapsed + f.relativePath
+                    },
                     onClick = {
                         when {
-                            f.isDirectory -> target = if (target == f.relativePath) "" else f.relativePath
+                            f.isDirectory -> {
+                                target = if (target == f.relativePath) "" else f.relativePath
+                                collapsed = collapsed - f.relativePath
+                            }
                             f.kind == LatexFileKind.IMAGE || f.kind == LatexFileKind.PDF -> viewModel.insertGraphics(f.relativePath).also { onOpened() }
                             else -> viewModel.open(f.relativePath).also { onOpened() }
                         }
@@ -443,15 +503,16 @@ private fun FilesSheet(state: ProjectUiState, viewModel: LatexProjectViewModel, 
                     onDelete = { deleting = f },
                     onNewFileHere = { newFile(f.relativePath) },
                     onNewFolderHere = { newFolder(f.relativePath) },
-                    onImportFilesHere = { pickFiles(f.relativePath) },
-                    onImportFolderHere = { pickFolder(f.relativePath) },
-                    onAddImageHere = { pickImage(f.relativePath) },
+                    onImportFilesHere = { pickers.files(f.relativePath) },
+                    onImportFolderHere = { pickers.folder(f.relativePath) },
+                    onImportZipHere = { pickers.zip(f.relativePath) },
+                    onAddImageHere = { pickers.image(f.relativePath) },
                 )
             }
         }
         Text(
-            "Tap a folder to add files to it, or use its \u22ee menu. Tap an image to insert \\includegraphics for it. " +
-                "WebP images are converted to PNG, because pdfTeX can't read WebP.",
+            "Tap a folder to add new and uploaded files to it (or use its \u22ee menu); tap the arrow to fold it. " +
+                "Tap an image to insert \\includegraphics for it. WebP images are converted to PNG, because pdfTeX can't read WebP.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
@@ -459,9 +520,10 @@ private fun FilesSheet(state: ProjectUiState, viewModel: LatexProjectViewModel, 
     }
 
     newFileIn?.let { folder ->
-        NameDialog("New file in ${folderLabel(folder)}", "chapter.tex", "Name (.tex, .bib, .sty, .cls)", "Create", onDismiss = { newFileIn = null }) {
+        NameDialog("New file in ${folderLabel(folder)}", "chapter.tex", "Name (.tex is added if you leave it out)", "Create", onDismiss = { newFileIn = null }) {
             newFileIn = null
             viewModel.createFile(folder, it)
+            onOpened()
         }
     }
     newFolderIn?.let { folder ->
@@ -494,6 +556,8 @@ private fun FileRow(
     isMain: Boolean,
     isOpen: Boolean,
     isTarget: Boolean,
+    isCollapsed: Boolean,
+    onToggle: () -> Unit,
     onClick: () -> Unit,
     onSetMain: () -> Unit,
     onRename: () -> Unit,
@@ -502,6 +566,7 @@ private fun FileRow(
     onNewFolderHere: () -> Unit,
     onImportFilesHere: () -> Unit,
     onImportFolderHere: () -> Unit,
+    onImportZipHere: () -> Unit,
     onAddImageHere: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -512,9 +577,22 @@ private fun FileRow(
             .fillMaxWidth()
             .background(if (isTarget) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent)
             .clickable(onClickLabel = if (file.isDirectory) "Add files to $name" else "Open $name", onClick = onClick)
-            .padding(start = (20 + depth * 16).dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+            .padding(start = (8 + depth * 16).dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (file.isDirectory) {
+            Text(
+                if (isCollapsed) "\u25B8" else "\u25BE",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .clickable(onClickLabel = if (isCollapsed) "Show $name" else "Fold $name", onClick = onToggle)
+                    .padding(horizontal = 4.dp),
+            )
+        } else {
+            Spacer(Modifier.width(18.dp))
+        }
+        Spacer(Modifier.width(2.dp))
         Icon(
             if (file.isDirectory) MarkForgeIcons.FolderOpen else MarkForgeIcons.Document,
             null,
@@ -523,7 +601,7 @@ private fun FileRow(
         )
         Spacer(Modifier.width(10.dp))
         Text(
-            name + if (isMain) "  (main)" else "" + if (file.isDirectory) "/" else "",
+            name + (if (file.isDirectory) "/" else "") + (if (isMain) "  (main)" else ""),
             style = MaterialTheme.typography.bodyLarge,
             fontWeight = if (isOpen || isTarget) FontWeight.SemiBold else FontWeight.Normal,
             color = if (isOpen || isTarget) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
@@ -537,8 +615,9 @@ private fun FileRow(
                 if (file.isDirectory) {
                     DropdownMenuItem(text = { Text("New file here") }, onClick = { menu = false; onNewFileHere() })
                     DropdownMenuItem(text = { Text("New folder here") }, onClick = { menu = false; onNewFolderHere() })
-                    DropdownMenuItem(text = { Text("Import files here") }, onClick = { menu = false; onImportFilesHere() })
-                    DropdownMenuItem(text = { Text("Import folder here") }, onClick = { menu = false; onImportFolderHere() })
+                    DropdownMenuItem(text = { Text("Upload files here") }, onClick = { menu = false; onImportFilesHere() })
+                    DropdownMenuItem(text = { Text("Upload folder here") }, onClick = { menu = false; onImportFolderHere() })
+                    DropdownMenuItem(text = { Text("Upload .zip here") }, onClick = { menu = false; onImportZipHere() })
                     DropdownMenuItem(text = { Text("Add image here") }, onClick = { menu = false; onAddImageHere() })
                 }
                 if (file.kind == LatexFileKind.TEX && !isMain) {

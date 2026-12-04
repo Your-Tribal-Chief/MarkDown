@@ -28,10 +28,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.int
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -50,8 +49,13 @@ sealed interface EngineStatus {
 
 /**
  * The on-device LaTeX compiler: TeX Live 2023 pdfTeX + bibtex8 compiled to WebAssembly (BusyTeX),
- * running on the phone's CPU inside a hidden WebView. No network is used: the engine, TeX Live
- * data and PGF/TikZ are served from the APK's assets, and the project's files from its folder.
+ * running on the phone's CPU in a Web Worker of a hidden WebView. No network is used: the engine,
+ * TeX Live data and PGF/TikZ are served from the APK's assets, and the project's files from its
+ * folder.
+ *
+ * There is no time limit on a compile (unlike hosted services): a long book or a TikZ-heavy deck
+ * runs until it is done, and [cancel] stops it at once. Documents that outgrow TeX's default
+ * memory are recompiled with larger limits automatically (markforge_tex.js).
  */
 class TexEngine(private val appContext: Context) {
     private val main = Handler(Looper.getMainLooper())
@@ -74,6 +78,8 @@ class TexEngine(private val appContext: Context) {
     }
 
     private var webView: WebView? = null
+    /** The view the engine was last attached to, so it can be restarted in place. */
+    private var host: FrameLayout? = null
     @Volatile private var projectDir: File? = null
     private val jobs = AtomicInteger(0)
     private val mutex = Mutex()
@@ -95,6 +101,7 @@ class TexEngine(private val appContext: Context) {
     @SuppressLint("SetJavaScriptEnabled")
     @MainThread
     fun attach(host: FrameLayout) {
+        this.host = host
         val wv = webView ?: WebView(appContext).also { wv ->
             wv.settings.javaScriptEnabled = true
             wv.settings.allowFileAccess = false
@@ -103,6 +110,8 @@ class TexEngine(private val appContext: Context) {
             // without the INTERNET permission. Every request is answered by shouldInterceptRequest
             // below (assets, the project folder, or a 404), so nothing ever reaches the network.
             wv.addJavascriptInterface(Bridge(), "MarkForgeEngine")
+            // Keep compiling at full priority while the user looks at another app.
+            wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
             wv.webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                     loader.shouldInterceptRequest(request.url) ?: WebResourceResponse("text/plain", "utf-8", 404, "Not found", emptyMap(), null)
@@ -117,8 +126,9 @@ class TexEngine(private val appContext: Context) {
 
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                     note("renderer gone (crash=${detail.didCrash()})")
-                    // Usually the system reclaiming memory from a very large compile.
-                    teardown("The TeX engine was stopped by Android (low memory). Close other apps and compile again.")
+                    // Usually the system reclaiming memory from a very large compile. Start a fresh
+                    // engine right away so the next compile just works.
+                    teardown("Android stopped the TeX engine (the phone ran low on memory). Close other apps and compile again.", restart = true)
                     return true
                 }
             }
@@ -141,15 +151,36 @@ class TexEngine(private val appContext: Context) {
     @MainThread
     fun detach(host: FrameLayout) {
         webView?.let { if (it.parent === host) host.removeView(it) }
+        if (this.host === host) this.host = null
+    }
+
+    /** Stops the compile in progress at once (the engine restarts itself, ready for the next one). */
+    fun cancel() {
+        main.post {
+            val wv = webView
+            if (wv != null) {
+                wv.evaluateJavascript("mfCancel()", null)
+            } else {
+                pending?.done?.complete("""{"exitCode":-1,"stopped":true,"error":"Compilation stopped."}""")
+            }
+        }
+    }
+
+    /** Throws the engine away and starts a new one (after a crash, or when the user asks). */
+    fun restart() {
+        _status.value = EngineStatus.Loading
+        teardown(null, restart = true)
     }
 
     /** Compiles [mainFile] in [dir]; writes <main>.pdf and <main>.log next to it on success. */
     suspend fun compile(dir: File, entries: List<CompileManifest.Entry>, mainFile: String, maxPasses: Int = 4): CompileResult = mutex.withLock {
         val started = System.currentTimeMillis()
-        withTimeout(4 * 60_000) { status.first { it is EngineStatus.Ready || it is EngineStatus.Failed || it is EngineStatus.Idle } }
+        // Starting the engine (loading TeX Live into memory) takes a while on slow phones.
+        withTimeoutOrNull(10 * 60_000L) { status.first { it is EngineStatus.Ready || it is EngineStatus.Failed || it is EngineStatus.Idle } }
         when (val s = status.value) {
             is EngineStatus.Failed -> return@withLock failure(s.message, started)
             EngineStatus.Idle -> return@withLock failure("Open a LaTeX project to start the TeX engine.", started)
+            EngineStatus.Loading -> return@withLock failure("The TeX engine is still starting. Try again in a moment.", started)
             else -> Unit
         }
         val stem = mainFile.substringBeforeLast('.')
@@ -163,10 +194,13 @@ class TexEngine(private val appContext: Context) {
             webView?.evaluateJavascript("mfCompile(${job.id}, ${Json.encodeToString(String.serializer(), manifest)})", null)
                 ?: job.done.complete("""{"exitCode":-1,"error":"The TeX engine isn't running."}""")
         }
+        // No time limit: large documents take as long as they take. cancel() ends it early.
         val raw = try {
-            withTimeout(10 * 60_000) { job.done.await() }
-        } catch (e: Exception) {
-            """{"exitCode":-1,"error":"Compilation took longer than 10 minutes and was stopped."}"""
+            job.done.await()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // The screen that asked for this compile is gone: don't leave TeX running.
+            cancel()
+            throw e
         } finally {
             pending = null
             _progress.value = null
@@ -178,6 +212,9 @@ class TexEngine(private val appContext: Context) {
         val log = o["log"]?.jsonPrimitive?.content.orEmpty()
         val fullLog = o["fullLog"]?.jsonPrimitive?.content.orEmpty()
         val error = o["error"]?.jsonPrimitive?.content
+        val stopped = o["stopped"]?.jsonPrimitive?.content == "true"
+        val tier = o["limitsTier"]?.jsonPrimitive?.intOrNull ?: 0
+        if (tier > 0) note("compiled with larger TeX memory (tier $tier)")
         val ok = exit == 0 && pdfBytes > 0 && job.partFile.length() == pdfBytes
         if (ok) {
             pdf.delete()
@@ -194,8 +231,9 @@ class TexEngine(private val appContext: Context) {
             pdfPath = if (ok) pdf.absolutePath else null,
             log = fullLog.ifEmpty { log },
             diagnostics = diagnostics,
-            passes = o["passes"]?.jsonPrimitive?.int ?: 0,
+            passes = o["passes"]?.jsonPrimitive?.intOrNull ?: 0,
             durationMs = System.currentTimeMillis() - started,
+            stopped = stopped,
         )
     }
 
@@ -205,15 +243,21 @@ class TexEngine(private val appContext: Context) {
         passes = 0, durationMs = System.currentTimeMillis() - started,
     )
 
-    private fun teardown(message: String) {
+    private fun teardown(message: String?, restart: Boolean = false) {
         main.post {
             webView?.let {
                 (it.parent as? ViewGroup)?.removeView(it)
                 it.destroy()
             }
             webView = null
-            _status.value = EngineStatus.Failed(message)
-            pending?.done?.complete("""{"exitCode":-1,"error":${Json.encodeToString(String.serializer(), message)}}""")
+            val text = message ?: "The TeX engine was restarted."
+            pending?.done?.complete("""{"exitCode":-1,"error":${Json.encodeToString(String.serializer(), text)}}""")
+            val h = host
+            when {
+                restart && h != null -> attach(h) // a new WebView: status goes to Loading, then Ready
+                restart && message == null -> _status.value = EngineStatus.Idle // starts on the next attach
+                else -> _status.value = EngineStatus.Failed(text)
+            }
         }
     }
 
@@ -237,11 +281,19 @@ class TexEngine(private val appContext: Context) {
         }
 
         @JavascriptInterface
+        fun onRestarting() {
+            note("engine restarting")
+            _status.value = EngineStatus.Loading
+            _progress.value = "Restarting the TeX engine"
+        }
+
+        @JavascriptInterface
         fun onPrint(message: String) {
             note("tex: $message")
             if (pending == null) return
-            Regex("pass (\\d+)").find(message)?.let { _progress.value = "Running pdfLaTeX, pass ${it.groupValues[1]}" }
+            Regex("^pass (\\d+)").find(message)?.let { _progress.value = "Running pdfLaTeX, pass ${it.groupValues[1]}" }
             if (message.startsWith("retrying")) _progress.value = "Loading more TeX packages"
+            if (message.startsWith("large document")) _progress.value = "Large document: giving TeX more memory and compiling again"
         }
 
         @JavascriptInterface

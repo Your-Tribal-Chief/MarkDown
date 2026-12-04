@@ -5,6 +5,13 @@
  * references and the table of contents would never resolve. This driver reuses BusyTeX's
  * module loader and package resolver but runs its own pass loop:
  *     pdflatex -> [bibtex8 -> pdflatex] -> pdflatex ... until TeX stops asking for a rerun.
+ *
+ * Large documents: TeX Live's default capacities (texmf.cnf: 5,000,000 words of main memory and
+ * so on) are kept for ordinary documents, so they stay light on a phone's memory. When a document
+ * runs into one ("TeX capacity exceeded"), the engine restarts with larger limits and compiles it
+ * again, up to the largest tier. There is no time limit.
+ *
+ * Works in a page (the CI smoke test) and in a Web Worker (the app, see engine_worker.js).
  */
 (function () {
   'use strict';
@@ -22,8 +29,28 @@
 
   var PGF_ROOT = '/pgf';
   var NOT_FOUND = /File `([^']+)' not found/;
+  var CAPACITY = /TeX capacity exceeded, sorry \[([^\]=]+)/;
 
-  function MarkForgeTex(base, print) {
+  // kpathsea reads these from the environment before texmf.cnf. main_memory itself only matters
+  // when building a format, so extra memory comes from extra_mem_top/extra_mem_bot. Values stay
+  // inside pdfTeX's compiled-in maximums (sup_* in tex.ch).
+  var LIMIT_TIERS = [
+    null,
+    {
+      // About 13M words of main memory (~100 MB) instead of 5M.
+      extra_mem_top: '4000000', extra_mem_bot: '4000000', font_mem_size: '12000000', pool_size: '12500000',
+      max_strings: '1000000', strings_free: '1000', buf_size: '1000000', save_size: '400000',
+      stack_size: '30000', param_size: '30000', nest_size: '2000', max_in_open: '50', expand_depth: '30000'
+    },
+    {
+      // About 35M words of main memory (~280 MB): 7x TeX Live's default.
+      extra_mem_top: '15000000', extra_mem_bot: '15000000', font_mem_size: '20000000', pool_size: '40000000',
+      max_strings: '2000000', strings_free: '1000', buf_size: '4000000', save_size: '1000000',
+      stack_size: '60000', param_size: '32000', nest_size: '4000', max_in_open: '100', expand_depth: '100000'
+    }
+  ];
+
+  function MarkForgeTex(base, print, scriptLoader) {
     this.base = base || '';
     this.print = print || function () {};
     var pkgs = DATA_PACKAGES.map(function (p) { return this.base + p + '.js'; }, this);
@@ -32,7 +59,8 @@
     this.pipeline = new BusytexPipeline(
       this.base + 'busytex.js', this.base + 'busytex.wasm',
       pkgs, [pkgs[0]], [PGF_ROOT],
-      this.print, function () {}, true, BusytexPipeline.ScriptLoaderDocument);
+      this.print, function () {}, true, scriptLoader || BusytexPipeline.ScriptLoaderDocument);
+    this.tier = 0;
     this.pgf = this.loadPgf();
     this.ready = Promise.all([this.pipeline.Module, this.pgf]);
   }
@@ -97,10 +125,28 @@
     // as "File `x' not found". Retry once with every bundled data package before giving up.
     if (!result.pdf && NOT_FOUND.test(result.log) && used.length < all.length) {
       this.print('retrying with all TeX Live data packages: ' + (NOT_FOUND.exec(result.log) || [])[1]);
-      result = await this.runPasses(files, mainTex, all, maxPasses);
+      used = all;
+      result = await this.runPasses(files, mainTex, used, maxPasses);
     }
+    // A large document hit one of TeX's capacities: restart the engine with larger limits.
+    while (!result.pdf && CAPACITY.test(result.log) && this.tier < LIMIT_TIERS.length - 1) {
+      var what = CAPACITY.exec(result.log)[1].trim();
+      this.tier++;
+      this.print('large document: more TeX memory (tier ' + this.tier + ', ' + what + ')');
+      this.setLimits(this.tier);
+      p.Module = p.reload_module(p.env, p.project_dir, used, false);
+      result = await this.runPasses(files, mainTex, used, maxPasses);
+    }
+    result.limitsTier = this.tier;
     result.millis = Date.now() - started;
     return result;
+  };
+
+  /** Applies capacity tier [tier]; takes effect for the next engine (re)load. */
+  MarkForgeTex.prototype.setLimits = function (tier) {
+    var env = this.pipeline.env;
+    LIMIT_TIERS.forEach(function (t) { if (t) Object.keys(t).forEach(function (k) { delete env[k]; }); });
+    if (LIMIT_TIERS[tier]) Object.assign(env, LIMIT_TIERS[tier]);
   };
 
   MarkForgeTex.prototype.runPasses = async function (files, mainTex, used, maxPasses) {
@@ -169,5 +215,6 @@
     };
   };
 
-  window.MarkForgeTex = MarkForgeTex;
+  MarkForgeTex.LIMIT_TIERS = LIMIT_TIERS;
+  self.MarkForgeTex = MarkForgeTex;
 })();

@@ -8,6 +8,8 @@ import dev.markforge.core.model.LatexProject
 import dev.markforge.feature.latex.project.DocumentTreeNode
 import dev.markforge.feature.latex.project.LatexProjectStore
 import dev.markforge.feature.latex.project.LatexTemplate
+import dev.markforge.feature.latex.project.ZipImporter
+import dev.markforge.feature.latex.project.ZipSupport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -58,6 +60,26 @@ class LatexHomeViewModel(
                 _message.value = "Imported ${project.name}: ${stats.summary()}. Main file: ${project.mainFile}"
                 onImported(project.name)
             }.onFailure { _message.value = "Couldn't import the folder: ${it.message ?: "storage error"}" }
+            _importing.value = false
+        }
+    }
+
+    /** Imports a picked .zip (e.g. Overleaf's "Download Source") as a new project and opens it. */
+    fun importZip(uri: Uri, onImported: (String) -> Unit) {
+        viewModelScope.launch {
+            _importing.value = true
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    ZipSupport.useOwnPathChecks()
+                    val name = ZipImporter.projectNameFor(ZipSupport.displayName(appContext, uri) ?: "Imported project.zip")
+                    store.importZipProject(name, ZipSupport.opener(appContext, uri))
+                }
+            }.onSuccess { (project, stats) ->
+                refresh()
+                _message.value = "Imported ${project.name}: ${stats.summary()}. Main file: ${project.mainFile}" +
+                    if (stats.skipped.isNotEmpty()) ". Skipped: " + stats.skipped.take(3).joinToString() else ""
+                onImported(project.name)
+            }.onFailure { _message.value = "Couldn't import the .zip: ${it.message ?: "storage error"}" }
             _importing.value = false
         }
     }

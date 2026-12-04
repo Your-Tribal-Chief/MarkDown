@@ -132,15 +132,20 @@ jobs:
           DEBUG=$(ls app/build/outputs/apk/debug/*.apk | head -n1)
           test -f "$APK" || { echo "::error title=Release APK::not built"; exit 1; }
           SIZE=$(du -h "$APK" | cut -f1); DSIZE=$(du -h "$DEBUG" | cut -f1)
-          for f in assets/tex/busytex.wasm assets/tex/texlive-basic.data assets/tex/ubuntu-texlive-latex-extra.data assets/tex/pgf.bundle assets/tex/markforge_tex.js assets/tex/engine.html assets/templates/beamer/main.tex assets/reader/mathjax/tex-svg-full.js assets/reader/lib/markdown-it.min.js assets/reader/lib/highlight.min.js assets/reader/lib/mermaid.min.js assets/reader/reader.html; do
-            unzip -l "$APK" | grep -q "$f" || { echo "::error title=Missing offline asset::$f is not in the APK"; exit 1; }
+          # List once: "unzip | grep -q" can fail under pipefail when grep exits early (SIGPIPE).
+          LISTING=$(unzip -l "$APK")
+          for f in assets/tex/busytex.wasm assets/tex/texlive-basic.data assets/tex/ubuntu-texlive-latex-extra.data assets/tex/pgf.bundle assets/tex/markforge_tex.js assets/tex/engine.html assets/tex/engine_bridge.js assets/tex/engine_worker.js assets/templates/beamer/main.tex assets/reader/mathjax/tex-svg-full.js assets/reader/lib/markdown-it.min.js assets/reader/lib/highlight.min.js assets/reader/lib/mermaid.min.js assets/reader/reader.html; do
+            grep -q "$f" <<< "$LISTING" || { echo "::error title=Missing offline asset::$f is not in the APK"; exit 1; }
           done
-          FONTS=$(unzip -l "$APK" | grep -c 'res/font/\|res/[a-zA-Z0-9_-]*\.ttf' || true)
-          TEXMB=$(unzip -l "$APK" | awk '/assets\/tex\//{s+=$1} END{printf "%.0f", s/1048576}')
-          TESTS=$(find . -path '*/build/test-results/*' -name '*.xml' -exec grep -ho 'tests="[0-9]*"' {} + | grep -o '[0-9]*' | paste -sd+ | bc)
-          FAILS=$(find . -path '*/build/test-results/*' -name '*.xml' -exec grep -ho 'failures="[0-9]*"' {} + | grep -o '[0-9]*' | paste -sd+ | bc)
-          CERT=$(keytool -printcert -jarfile "$APK" | grep -m1 'SHA256:' | awk '{print $2}')
-          LINE="release_apk=$SIZE debug_apk=$DSIZE fonts=$FONTS tex_assets_mb=$TEXMB unit_tests=$TESTS failures=$FAILS cert=$CERT"
+          FONTS=$(grep -c 'res/font/\|res/[a-zA-Z0-9_-]*\.ttf' <<< "$LISTING" || true)
+          TEXMB=$(awk '/assets\/tex\//{s+=$1} END{printf "%.0f", s/1048576}' <<< "$LISTING")
+          TESTS=$(find . -path '*/build/test-results/*' -name '*.xml' -exec grep -ho 'tests="[0-9]*"' {} + | grep -o '[0-9]*' | paste -sd+ | bc || echo "?")
+          FAILS=$(find . -path '*/build/test-results/*' -name '*.xml' -exec grep -ho 'failures="[0-9]*"' {} + | grep -o '[0-9]*' | paste -sd+ | bc || echo "?")
+          # The release APK has only v2/v3 signatures (minSdk 26), which keytool -jarfile can't read.
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n1 || true)
+          CERT=$( { [ -n "$APKSIGNER" ] && "$APKSIGNER" verify --print-certs "$APK" 2>/dev/null || true; } | grep -m1 'SHA-256' | awk '{print $NF}' || true)
+          SIZEB=$(stat -c %s "$APK")
+          LINE="release_apk=$SIZE ($SIZEB bytes) debug_apk=$DSIZE fonts=$FONTS tex_assets_mb=$TEXMB unit_tests=$TESTS failures=$FAILS cert=$CERT"
           echo "::notice title=APK verified::$LINE"
           echo "APK: $LINE" >> report-build.txt
           VERSION=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | cut -d'"' -f2)

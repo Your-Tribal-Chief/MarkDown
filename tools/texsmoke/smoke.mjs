@@ -11,6 +11,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const engineDirs = process.argv.slice(2);
 const templatesDir = path.join(here, '..', '..', 'feature', 'latex', 'src', 'main', 'assets', 'templates');
 const types = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html', '.json': 'application/json' };
+const fixturesDir = path.join(here, 'fixtures');
 
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent(req.url.split('?')[0]);
@@ -18,10 +19,11 @@ const server = http.createServer((req, res) => {
   if (url === '/smoke.html') file = path.join(here, 'smoke.html');
   else if (url.startsWith('/fixtures/')) file = path.join(here, url);
   else if (url.startsWith('/templates/')) file = path.join(templatesDir, url.slice('/templates/'.length));
-  else if (url.startsWith('/engine/')) {
-    const name = url.slice('/engine/'.length);
+  else if (url.startsWith('/engine/') || url.startsWith('/assets/tex/')) {
+    // /assets/tex/ is where the app's WebView serves the engine from (engine.html and the worker).
+    const name = url.slice(url.startsWith('/engine/') ? '/engine/'.length : '/assets/tex/'.length);
     file = engineDirs.map(d => path.join(d, name)).find(f => fs.existsSync(f));
-  }
+  } else if (url.startsWith('/project/')) file = path.join(fixturesDir, url.slice('/project/'.length));
   if (!file || !fs.existsSync(file) || file.includes('..')) { res.writeHead(404); res.end(); return; }
   res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream' });
   fs.createReadStream(file).pipe(res);
@@ -55,6 +57,64 @@ let failed = 0;
 for (const c of cases) {
   const r = await page.evaluate(([fx, main, flat]) => window.runSmoke(fx, main, flat), [c.fx, c.main, !!c.flat]);
   const ok = c.check(r);
+  if (!ok) failed++;
+  console.log(`${ok ? 'PASS' : 'FAIL'} ${c.name} ${JSON.stringify(r)}`);
+}
+
+// The app's own path: engine.html + engine_bridge.js + engine_worker.js, with a stand-in for the
+// Android host (window.MarkForgeEngine). Project files come from /project/ as in the WebView.
+const app = await browser.newPage();
+app.on('console', m => { if (/large document|retrying/.test(m.text())) console.log('   ', m.text()); });
+await app.addInitScript(() => {
+  const ev = window.__ev = { ready: 0, restarting: 0, failed: [], prints: [], chunks: {}, results: {} };
+  window.MarkForgeEngine = {
+    onReady() { ev.ready++; },
+    onFailed(m) { ev.failed.push(m); },
+    onRestarting() { ev.restarting++; },
+    onPrint(m) { ev.prints.push(m); if (/large document|retrying/.test(m)) console.log('[host] ' + m); },
+    onPdfChunk(id, i, n, b64) { (ev.chunks[id] = ev.chunks[id] || [])[i] = b64; },
+    onResult(id, json) { ev.results[id] = JSON.parse(json); },
+  };
+  window.__waitReady = async (n, ms) => {
+    const end = Date.now() + ms;
+    while (ev.ready < n && Date.now() < end) await new Promise(r => setTimeout(r, 200));
+    return ev.ready >= n;
+  };
+  window.__run = async (id, manifest, cancelAfterMs) => {
+    mfCompile(id, JSON.stringify(manifest));
+    if (cancelAfterMs) { await new Promise(r => setTimeout(r, cancelAfterMs)); mfCancel(); }
+    while (!ev.results[id]) await new Promise(r => setTimeout(r, 200));
+    const res = ev.results[id];
+    const pdf = (ev.chunks[id] || []).map(b => atob(b)).join('');
+    return { head: pdf.slice(0, 5) || null, size: pdf.length, pdfBytes: res.pdfBytes, exit: res.exitCode, passes: res.passes,
+      tier: res.limitsTier || 0, stopped: !!res.stopped, error: res.error || null, millis: res.millis,
+      errors: (res.log || '').split('\n').filter(l => /^!|\.tex:\d+:/.test(l)).slice(0, 3) };
+  };
+});
+await app.goto(base + '/assets/tex/engine.html');
+const appCases = [
+  { name: 'app engine (worker): article+bibtex+tikz+image', id: 1,
+    manifest: { main: 'main.tex', maxPasses: 4, files: [
+      { path: 'main.tex', text: true }, { path: 'refs.bib', text: true }, { path: 'images', dir: true }, { path: 'images/gradient.png', text: false }] },
+    check: r => r.head === '%PDF-' && r.size === r.pdfBytes && r.passes >= 2 },
+  { name: 'app engine (worker): large document gets more TeX memory', id: 2,
+    manifest: { main: 'large.tex', maxPasses: 4, files: [{ path: 'large.tex', text: true }] },
+    check: r => r.head === '%PDF-' && r.tier >= 1 },
+  { name: 'app engine (worker): Stop interrupts a compile that never ends', id: 3, cancelAfterMs: 8000,
+    manifest: { main: 'forever.tex', maxPasses: 4, files: [{ path: 'forever.tex', text: true }] },
+    check: r => r.stopped && r.head === null },
+  { name: 'app engine (worker): compiles again after Stop', id: 4, waitReady: 2,
+    manifest: { main: 'main.tex', maxPasses: 4, files: [
+      { path: 'main.tex', text: true }, { path: 'refs.bib', text: true }, { path: 'images', dir: true }, { path: 'images/gradient.png', text: false }] },
+    check: r => r.head === '%PDF-' },
+];
+for (const c of appCases) {
+  const ready = await app.evaluate(([n]) => window.__waitReady(n, 300000), [c.waitReady || 1]);
+  const started = Date.now();
+  const r = ready ? await app.evaluate(([id, m, ms]) => window.__run(id, m, ms), [c.id, c.manifest, c.cancelAfterMs || 0])
+    : { error: 'engine never became ready', failed: await app.evaluate(() => window.__ev.failed) };
+  r.wall = Date.now() - started;
+  const ok = ready && c.check(r) && (!c.cancelAfterMs || r.wall < c.cancelAfterMs + 5000);
   if (!ok) failed++;
   console.log(`${ok ? 'PASS' : 'FAIL'} ${c.name} ${JSON.stringify(r)}`);
 }

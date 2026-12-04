@@ -1,0 +1,102 @@
+/* MarkForge TeX engine worker.
+ *
+ * pdfTeX runs here, in a Web Worker, instead of on the page's main thread:
+ *  - a compile can run as long as it needs (large books, TikZ-heavy decks) without freezing the
+ *    WebView renderer that the app's other WebViews share;
+ *  - Stop works at once: the page terminates this worker, even in the middle of a pass or in a
+ *    document that loops forever, and starts a fresh one;
+ *  - if a huge document exhausts WebAssembly memory, only this worker dies, not the renderer.
+ *
+ * The worker is started from a blob: URL, so every request it makes (scripts, the .wasm, TeX Live
+ * data packages, PGF) is forwarded to the page, whose requests Android's WebViewAssetLoader serves
+ * from the APK. Nothing reaches the network.
+ *
+ * Messages in:  {type:'init', base}  {type:'compile', jobId, files, main, maxPasses}  {type:'fetched', ...}
+ * Messages out: {type:'ready'} {type:'failed', message} {type:'print', text} {type:'fetch', id, url}
+ *               {type:'result', jobId, res, pdf}
+ */
+'use strict';
+
+var BASE = '';
+var nextFetch = 0;
+var fetches = {};
+var tex = null;
+var started = null; // resolves when the engine is ready (or failed to start)
+
+function say(text) { postMessage({ type: 'print', text: String(text).slice(0, 400) }); }
+
+// fetch() through the page. Relative URLs resolve against the engine's asset folder.
+self.fetch = function (input) {
+  var url = new URL(typeof input === 'string' ? input : input.url, BASE).href;
+  return new Promise(function (resolve, reject) {
+    var id = ++nextFetch;
+    fetches[id] = { resolve: resolve, reject: reject };
+    postMessage({ type: 'fetch', id: id, url: url });
+  });
+};
+
+// Scripts (BusyTeX, its data package loaders, the driver) are fetched as text and run with
+// importScripts() from a blob: URL, which is what a <script> tag would do on the page.
+function loadScript(src) {
+  return self.fetch(src).then(function (r) {
+    if (!r.ok) throw new Error('Could not load ' + src + ' (' + r.status + ')');
+    return r.text();
+  }).then(function (text) {
+    var url = URL.createObjectURL(new Blob([text + '\n//# sourceURL=' + src], { type: 'text/javascript' }));
+    try { importScripts(url); } finally { URL.revokeObjectURL(url); }
+  });
+}
+
+async function init(base) {
+  BASE = base;
+  try {
+    await loadScript('busytex_pipeline.js');
+    await loadScript('markforge_tex.js');
+    var engine = new self.MarkForgeTex(BASE, say, loadScript);
+    await engine.ready;
+    tex = engine;
+    postMessage({ type: 'ready' });
+  } catch (e) {
+    postMessage({ type: 'failed', message: String(e && e.message || e) });
+  }
+}
+
+async function compile(m) {
+  try {
+    // A compile can arrive while a restarted engine is still loading: wait for it.
+    await started;
+    if (!tex) throw new Error('The TeX engine failed to start.');
+    var res = await tex.compile(m.files, m.main, { maxPasses: m.maxPasses || 4 });
+    var pdf = res.pdf || null;
+    postMessage({
+      type: 'result', jobId: m.jobId, pdf: pdf,
+      res: {
+        exitCode: res.exitCode, passes: res.passes, bibtex: res.bibtex, log: res.log, fullLog: res.fullLog,
+        millis: res.millis, pdfBytes: pdf ? pdf.length : 0, limitsTier: res.limitsTier || 0
+      }
+    }, pdf ? [pdf.buffer] : []);
+  } catch (e) {
+    var msg = String(e && e.message || e);
+    if (e instanceof RangeError || /memory/i.test(msg)) msg = 'The TeX engine ran out of memory: ' + msg;
+    postMessage({
+      type: 'result', jobId: m.jobId, pdf: null,
+      // fatal: the engine's state can't be trusted after this; the page starts a fresh worker.
+      res: { exitCode: -1, error: msg, log: '', fullLog: String(e && e.stack || e), passes: 0, pdfBytes: 0, fatal: true }
+    });
+  }
+}
+
+self.onmessage = function (e) {
+  var m = e.data;
+  if (m.type === 'fetched') {
+    var f = fetches[m.id];
+    delete fetches[m.id];
+    if (!f) return;
+    if (m.error) f.reject(new Error(m.error));
+    else f.resolve(new Response(m.body, { status: m.status, headers: { 'Content-Type': m.contentType || 'application/octet-stream' } }));
+  } else if (m.type === 'init') {
+    started = init(m.base);
+  } else if (m.type === 'compile') {
+    compile(m);
+  }
+};

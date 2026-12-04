@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -47,6 +48,7 @@ import dev.markforge.core.designsystem.component.LiquidGlassCard
 import dev.markforge.core.designsystem.icon.MarkForgeIcons
 import dev.markforge.core.model.LatexProject
 import dev.markforge.feature.latex.project.LatexTemplate
+import dev.markforge.feature.latex.project.ZipSupport
 import kotlinx.coroutines.delay
 import org.koin.androidx.compose.koinViewModel
 
@@ -65,6 +67,9 @@ fun LatexHomeScreen(
     val importing by viewModel.importing.collectAsStateWithLifecycle()
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) viewModel.importFolder(uri, onOpenProject)
+    }
+    val pickZip = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel.importZip(uri, onOpenProject)
     }
     val exportZip = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         val p = exporting
@@ -88,13 +93,17 @@ fun LatexHomeScreen(
         item {
             LargeTitle("LaTeX", subtitle = "Write and compile to PDF on this phone. No internet or server needed.")
             Spacer(Modifier.height(16.dp))
-            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 GlassPillButton("New project", { creating = true }, icon = MarkForgeIcons.Add, prominent = true)
                 GlassPillButton("Import folder", { pickFolder.launch(null) }, icon = MarkForgeIcons.FolderOpen, enabled = !importing)
+                GlassPillButton("Import .zip", { pickZip.launch(ZipSupport.ZIP_TYPES) }, icon = MarkForgeIcons.FolderOpen, enabled = !importing)
             }
             if (importing) {
                 Text(
-                    "Copying the folder into MarkForge…",
+                    "Importing into MarkForge…",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp),
@@ -112,7 +121,8 @@ fun LatexHomeScreen(
                     Spacer(Modifier.height(6.dp))
                     Text(
                         "Start from a template (article, two-column paper, math assignment, Beamer slides or CV), or import " +
-                            "a folder that already has your .tex files, for example a project downloaded from Overleaf. " +
+                            "a folder or a .zip that already has your .tex files, for example a project downloaded from " +
+                            "Overleaf (Menu > Download > Source). " +
                             "The first compile loads TeX Live into memory and takes a little longer.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -23,6 +23,7 @@ import dev.markforge.feature.latex.engine.TexEngine
 import dev.markforge.feature.latex.project.CompileManifest
 import dev.markforge.feature.latex.project.GraphicsPath
 import dev.markforge.feature.latex.project.LatexProjectStore
+import dev.markforge.feature.latex.project.ZipSupport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -52,6 +53,8 @@ data class ProjectUiState(
     val error: String? = null,
     /** A long file operation in progress (e.g. importing a folder). */
     val busy: String? = null,
+    /** When the compile in progress started (for the elapsed-time display). */
+    val compileStartedAt: Long? = null,
 )
 
 class LatexProjectViewModel(
@@ -151,8 +154,10 @@ class LatexProjectViewModel(
     fun compile() {
         val p = _state.value.project ?: return
         if (_state.value.compiling) return
+        // After a crash (e.g. Android reclaimed memory), Compile starts a fresh engine first.
+        if (engine.status.value is EngineStatus.Failed) engine.restart()
         viewModelScope.launch {
-            _state.update { it.copy(compiling = true) }
+            _state.update { it.copy(compiling = true, compileStartedAt = System.currentTimeMillis()) }
             saveNow()
             val dir = File(p.rootPath)
             val result = withContext(Dispatchers.IO) {
@@ -162,13 +167,14 @@ class LatexProjectViewModel(
             _state.update {
                 it.copy(
                     compiling = false,
+                    compileStartedAt = null,
                     result = result,
                     pdfPath = result.pdfPath ?: it.pdfPath,
                     pdfVersion = if (result.success) System.currentTimeMillis() else it.pdfVersion,
-                    message = if (result.success) {
-                        "Compiled in %.1f s (%d %s)".format(result.durationMs / 1000.0, result.passes, if (result.passes == 1) "pass" else "passes")
-                    } else {
-                        null
+                    message = when {
+                        result.success -> "Compiled in %s (%d %s)".format(formatDuration(result.durationMs), result.passes, if (result.passes == 1) "pass" else "passes")
+                        result.stopped -> "Compile stopped."
+                        else -> null
                     },
                 )
             }
@@ -195,6 +201,14 @@ class LatexProjectViewModel(
     }
 
     fun jumpHandled() = _state.update { it.copy(jumpLine = null) }
+
+    /** Stops the compile in progress right away. */
+    fun stopCompile() {
+        if (_state.value.compiling) engine.cancel()
+    }
+
+    /** Starts a fresh TeX engine (after it failed to start or was stopped by Android). */
+    fun restartEngine() = engine.restart()
 
     /* ------------------------- files ------------------------- */
 
@@ -278,6 +292,20 @@ class LatexProjectViewModel(
         )
     }
 
+    /** Unpacks a picked .zip into [folder] of this project. Files that already exist are kept. */
+    fun importZip(uri: Uri, folder: String) = fileOp { p ->
+        _state.update { it.copy(busy = "Unpacking the .zip…") }
+        try {
+            ZipSupport.useOwnPathChecks()
+            val name = displayName(uri) ?: "archive.zip"
+            val stats = store.importZipInto(p, folder, ZipSupport.opener(appContext, uri))
+            refreshTree()
+            say("Unpacked $name into ${folder.ifEmpty { "the project" }}: ${stats.summary()}." + if (stats.skipped.isNotEmpty()) " Skipped: " + stats.skipped.take(3).joinToString() else "")
+        } finally {
+            _state.update { it.copy(busy = null) }
+        }
+    }
+
     /** Copies a picked folder (and everything in it) into [folder] of this project. */
     fun importFolder(treeUri: Uri, folder: String) = fileOp { p ->
         _state.update { it.copy(busy = "Copying the folder…") }
@@ -325,6 +353,8 @@ class LatexProjectViewModel(
         }
     }
 
+    private fun displayName(uri: Uri): String? = ZipSupport.displayName(appContext, uri)
+
     private fun readUri(uri: Uri): Pair<String, ByteArray>? = runCatching {
         val resolver = appContext.contentResolver
         val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
@@ -342,4 +372,12 @@ class LatexProjectViewModel(
         if (p != null && rel != null && s.dirty) runCatching { store.write(p, rel, s.editor.text) }
     }
 
+}
+
+/** "8.4 s", "1 min 05 s". */
+internal fun formatDuration(ms: Long): String {
+    val seconds = ms / 1000.0
+    if (seconds < 60) return "%.1f s".format(seconds)
+    val total = (ms / 1000).toInt()
+    return "%d min %02d s".format(total / 60, total % 60)
 }
