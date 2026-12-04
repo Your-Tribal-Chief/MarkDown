@@ -95,6 +95,14 @@ jobs:
           path: .texbundle-cache
           key: texbundle-${{ hashFiles('feature/latex/texbundle.lock.json') }}
 
+      # Robolectric downloads its Android jars from Maven Central at test time; when Central rate-
+      # limits the runner, the Room/DataStore tests fail. Keep them between runs.
+      - name: Cache Robolectric jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}
+
       - run: chmod +x gradlew
 
       # Per-module gates, in dependency order. A failing gate stops the build.
