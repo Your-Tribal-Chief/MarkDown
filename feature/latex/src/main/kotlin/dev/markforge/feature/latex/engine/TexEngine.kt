@@ -315,12 +315,40 @@ class TexEngine(private val appContext: Context) {
         }
     }
 
-    /** Serves assets with correct MIME types (WebAssembly.compileStreaming needs application/wasm). */
-    private class AssetHandler(private val context: Context) : WebViewAssetLoader.PathHandler {
-        override fun handle(path: String): WebResourceResponse? = runCatching {
+    /**
+     * Serves assets with correct MIME types (WebAssembly.compileStreaming needs application/wasm).
+     * The engine and the TeX Live packages are stored Brotli-compressed (<name>.br, about 14 MB
+     * smaller than the APK's own compression) and decompressed here as the WebView reads them.
+     */
+    private inner class AssetHandler(private val context: Context) : WebViewAssetLoader.PathHandler {
+        override fun handle(path: String): WebResourceResponse? {
             if (!path.startsWith("tex/") || path.contains("..")) return null
-            WebResourceResponse(mimeOf(path), null, context.assets.open(path))
-        }.getOrNull()
+            val stream = runCatching { context.assets.open(path) }.getOrNull()
+                ?: runCatching {
+                    TimedStream(org.brotli.dec.BrotliInputStream(context.assets.open("$path.br"), 1 shl 16), path.substringAfterLast('/'))
+                }.getOrNull()
+                ?: return null
+            return WebResourceResponse(mimeOf(path), null, stream)
+        }
+    }
+
+    /** Notes how long decompressing an asset took (visible in the engine log and logcat). */
+    private inner class TimedStream(input: java.io.InputStream, private val name: String) : java.io.FilterInputStream(input) {
+        private val started = System.currentTimeMillis()
+        private var bytes = 0L
+        private var reported = false
+
+        override fun read(): Int = super.read().also { if (it >= 0) bytes++ }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it > 0) bytes += it }
+
+        override fun close() {
+            if (!reported) {
+                reported = true
+                note("served $name: %.1f MB from Brotli in %d ms".format(bytes / 1e6, System.currentTimeMillis() - started))
+            }
+            super.close()
+        }
     }
 
     /** Serves the files of the project being compiled, and nothing outside it. */

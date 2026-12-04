@@ -10,7 +10,12 @@ compression shrinks it far better than the original LZ4 chunks did, and files no
 decompressing on the phone. The loader's IndexedDB cache is also removed: the data is already on
 the device, so caching it would store the whole TeX bundle a second time in app data.
 
-Usage: trim_bundle.py <in_dir> <out_dir> <package> [<package> ...]
+With --brotli, the .data packages and busytex.wasm in <out_dir> are then Brotli-compressed
+(<name>.br, the original removed): about 14 MB smaller than the APK's own deflate. TexEngine
+decompresses them while serving them to the WebView. Needs "pip install brotli"; without it the
+files stay uncompressed (bigger APK, same behaviour).
+
+Usage: trim_bundle.py [--brotli] <in_dir> <out_dir> <package> [<package> ...]
 Writes <out_dir>/<package>.data and <out_dir>/<package>.js and prints a size report.
 """
 import hashlib
@@ -299,6 +304,9 @@ def write_package(name, header_js, files, blob, out_dir):
     header = "\n".join(l for l in header_js.split("\n") if l.startswith("//"))
     js = header + "\n" + LOADER.replace("@T1JS@", T1JS).replace("@NAME@", name).replace("@META@", json.dumps(meta, separators=(",", ":")))
     open(os.path.join(out_dir, name + ".data"), "wb").write(blob)
+    stale = os.path.join(out_dir, name + ".data.br")
+    if os.path.exists(stale):
+        os.remove(stale)
     open(os.path.join(out_dir, name + ".js"), "w", encoding="latin-1").write(js)
 
 
@@ -340,8 +348,40 @@ def check_js_loader(out_dir, packages, expected):
     print(f"Type 1 check: {len(expected)} fonts re-encrypt byte-for-byte in JavaScript")
 
 
+# Brotli settings: a 4 MB window keeps the decoder's memory small on the phone (several packages
+# are read at once) and costs only ~0.4 MB of APK size compared with a 16 MB window.
+BROTLI_QUALITY = 9
+BROTLI_LGWIN = 22
+
+
+def brotli_compress(out_dir, packages):
+    try:
+        import brotli
+    except ImportError:
+        print("note: python brotli module not found (pip install brotli); TeX data left uncompressed")
+        return
+    names = [p + ".data" for p in packages] + ["busytex.wasm"]
+    before = after = 0
+    for name in names:
+        path = os.path.join(out_dir, name)
+        if not os.path.exists(path):
+            continue
+        data = open(path, "rb").read()
+        packed = brotli.compress(data, quality=BROTLI_QUALITY, lgwin=BROTLI_LGWIN)
+        if brotli.decompress(packed) != data:
+            raise SystemExit(f"brotli round trip failed for {name}")
+        open(path + ".br", "wb").write(packed)
+        os.remove(path)
+        before += len(data)
+        after += len(packed)
+    print(f"brotli: {before/1e6:.1f} -> {after/1e6:.1f} MB ({len(names)} files)")
+
+
 def main():
-    in_dir, out_dir, packages = sys.argv[1], sys.argv[2], sys.argv[3:]
+    args = sys.argv[1:]
+    use_brotli = "--brotli" in args
+    args = [a for a in args if a != "--brotli"]
+    in_dir, out_dir, packages = args[0], args[1], args[2:]
     expected = {}
     os.makedirs(out_dir, exist_ok=True)
     grand_before = grand_after = 0
@@ -368,6 +408,8 @@ def main():
         print(f"{name:40s} {len(meta['files']):5d} -> {len(kept):5d} files  {len(data)/1e6:6.1f} -> {len(blob)/1e6:6.1f} MB  ({fonts} Type 1 fonts stored decrypted)")
     print(f"{'total':40s} {'':20s}{grand_before/1e6:6.1f} -> {grand_after/1e6:6.1f} MB (uncompressed)")
     check_js_loader(out_dir, packages, expected)
+    if use_brotli:
+        brotli_compress(out_dir, packages)
 
 
 if __name__ == "__main__":

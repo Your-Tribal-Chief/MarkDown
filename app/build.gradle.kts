@@ -77,6 +77,10 @@ android {
     packaging {
         resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "/META-INF/LICENSE*")
     }
+    // The TeX bundle is already Brotli-compressed; deflating it again would only cost time.
+    androidResources {
+        noCompress += "br"
+    }
 }
 
 kotlin {

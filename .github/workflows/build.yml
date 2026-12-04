@@ -85,7 +85,7 @@ jobs:
       - name: Install tooling (smoke test, TeX bundle trimmer)
         run: |
           npm ci --prefix tools/texsmoke --no-audit --no-fund
-          python3 -m pip install --user --break-system-packages lz4 || python3 -m pip install --user lz4
+          python3 -m pip install --user --break-system-packages lz4 brotli || python3 -m pip install --user lz4 brotli
 
       - name: Cache TeX engine bundle
         uses: actions/cache@v4
@@ -205,7 +205,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Install the TeX bundle trimmer's dependency
-        run: python3 -m pip install --user --break-system-packages lz4 || python3 -m pip install --user lz4
+        run: python3 -m pip install --user --break-system-packages lz4 brotli || python3 -m pip install --user lz4 brotli
 
       - name: Cache TeX engine bundle
         uses: actions/cache@v4
@@ -284,7 +284,9 @@ jobs:
   release:
     name: Publish APK
     needs: [apply, build, device-tests]
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    # main publishes the "latest" release; other branches publish a "build-<branch>" pre-release,
+    # so a tested APK of a branch can be installed before it is merged.
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -308,10 +310,12 @@ jobs:
           NOTES="MarkForge $VERSION from commit ${SHA::7} (CI run #${GITHUB_RUN_NUMBER}). Tested on an Android 14 emulator.
           Install: download MarkForge.apk on your phone, open it, and allow installs from this source when Android asks.
           Builds are signed with the same key from 0.5.0 on, so later versions install as updates."
-          gh release delete latest --yes --cleanup-tag 2>/dev/null || true
+          TAG=latest; TITLE="MarkForge $VERSION (latest build)"
+          if [ "$GITHUB_REF_NAME" != "main" ]; then TAG="build-${GITHUB_REF_NAME//\//-}"; TITLE="MarkForge $VERSION (branch $GITHUB_REF_NAME)"; fi
+          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
           FILES="MarkForge.apk MarkForge-$VERSION.apk"; if [ -f MarkForge-screenshots.zip ]; then FILES="$FILES MarkForge-screenshots.zip"; fi
-          gh release create latest $FILES --target "$SHA" --prerelease \
-            --title "MarkForge $VERSION (latest build)" --notes "$NOTES"
+          gh release create "$TAG" $FILES --target "$SHA" --prerelease \
+            --title "$TITLE" --notes "$NOTES"
 
   # Publishes a plain-text status report for every run (readable without the GitHub API).
   status:

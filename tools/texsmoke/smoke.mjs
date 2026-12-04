@@ -2,6 +2,7 @@
 // Usage: node smoke.mjs <dir with BusyTeX assets> <dir with markforge_tex.js + pgf bundle>
 // Serves exactly the files that ship in the APK and compiles test documents in headless Chrome.
 import http from 'node:http';
+import zlib from 'node:zlib';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,8 +23,15 @@ const server = http.createServer((req, res) => {
   else if (url.startsWith('/engine/') || url.startsWith('/assets/tex/')) {
     // /assets/tex/ is where the app's WebView serves the engine from (engine.html and the worker).
     const name = url.slice(url.startsWith('/engine/') ? '/engine/'.length : '/assets/tex/'.length);
-    file = engineDirs.map(d => path.join(d, name)).find(f => fs.existsSync(f));
+    file = engineDirs.map(d => path.join(d, name)).find(f => fs.existsSync(f) || fs.existsSync(f + '.br'));
   } else if (url.startsWith('/project/')) file = path.join(fixturesDir, url.slice('/project/'.length));
+  // The engine and TeX Live packages ship Brotli-compressed (<name>.br); the app decompresses
+  // them while serving them (TexEngine.AssetHandler), and so does this server.
+  if (file && !fs.existsSync(file) && fs.existsSync(file + '.br')) {
+    res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream' });
+    fs.createReadStream(file + '.br').pipe(zlib.createBrotliDecompress()).pipe(res);
+    return;
+  }
   if (!file || !fs.existsSync(file) || file.includes('..')) { res.writeHead(404); res.end(); return; }
   res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream' });
   fs.createReadStream(file).pipe(res);
