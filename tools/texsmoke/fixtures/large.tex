@@ -1,0 +1,10 @@
+% A document that needs more than TeX Live's default 5,000,000 words of main memory:
+% about 250 pages of typeset text held in one box. Must compile (the engine raises its limits).
+\documentclass{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{lipsum}
+\begin{document}
+\setbox0\vbox{\count255=0 \loop \lipsum[1-50]\advance\count255 by 1 \ifnum\count255<250 \repeat}
+Held \the\ht0\ of text in one box.
+\end{document}

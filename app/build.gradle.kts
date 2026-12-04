@@ -14,8 +14,8 @@ android {
         applicationId = "dev.markforge.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.5.0"
+        versionCode = 9
+        versionName = "0.6.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Each instrumented test gets a fresh app (no leftover projects or crash reports).
         testInstrumentationRunnerArguments["clearPackageData"] = "true"
@@ -76,6 +76,10 @@ android {
     }
     packaging {
         resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "/META-INF/LICENSE*")
+    }
+    // The TeX bundle is already Brotli-compressed; deflating it again would only cost time.
+    androidResources {
+        noCompress += "br"
     }
 }
 
