@@ -134,6 +134,10 @@ const appCases = [
     manifest: { main: 'uses-extra.tex', maxPasses: 4, files: [{ path: 'uses-extra.tex', text: true }],
       extras: { version: 'test-1', files: ['tex/latex/mfextra/mfextra.cls'] } },
     check: r => r.head === '%PDF-' },
+  { name: 'app engine (worker): more downloaded packages are added to the same engine', id: 6, waitReady: 2,
+    manifest: { main: 'uses-extra.tex', maxPasses: 4, files: [{ path: 'uses-extra.tex', text: true }],
+      extras: { version: 'test-2', files: ['tex/latex/mfextra/mfextra.cls'] } },
+    check: r => r.head === '%PDF-' },
   { name: 'app engine (worker): compiles again after Stop', id: 4, waitReady: 2,
     manifest: { main: 'main.tex', maxPasses: 4, files: [
       { path: 'main.tex', text: true }, { path: 'refs.bib', text: true }, { path: 'images', dir: true }, { path: 'images/gradient.png', text: false }] },

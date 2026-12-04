@@ -110,12 +110,19 @@
 
   MarkForgeTex.prototype.mountExtras = function (Module) {
     if (Module.__mfExtras === this.extrasVersion) return;
-    var FS = Module.FS, PATH = Module.PATH, p = this.pipeline;
+    var FS = Module.FS, PATH = Module.PATH;
     var dirs = new Set(['/']);
+    // Packages are added to an engine that may already hold earlier ones: folders can exist.
+    var mkdirs = function (dir) {
+      if (dirs.has(dir)) return;
+      mkdirs(PATH.dirname(dir));
+      if (!exists(FS, dir)) FS.mkdir(dir);
+      dirs.add(dir);
+    };
     var maps = [];
     this.extras.forEach(function (f) {
       var abs = EXTRA_ROOT + '/texmf-dist/' + f.path;
-      p.mkdir_p(FS, PATH, PATH.dirname(abs), dirs);
+      mkdirs(PATH.dirname(abs));
       FS.writeFile(abs, f.contents);
       if (/^fonts\/map\/(dvips|pdftex)\/.*\.map$/.test(f.path)) maps.push(new TextDecoder('latin1').decode(f.contents));
     });
