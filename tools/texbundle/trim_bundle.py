@@ -210,10 +210,13 @@ LOADER = r"""
       var REMOTE_PACKAGE_BASE = '@NAME@.data';
       var REMOTE_PACKAGE_NAME = Module['locateFile'] ? Module['locateFile'](REMOTE_PACKAGE_BASE, '') : REMOTE_PACKAGE_BASE;
       function fetchRemotePackage(packageName, callback) {
-        fetch(packageName).then(function(r) {
+        // In MarkForge's engine worker, self.mfFetchBuffer hands out each package's bytes once and
+        // shares them between engine reloads (no second copy, no second decompression).
+        var got = (typeof self !== 'undefined' && self.mfFetchBuffer) ? self.mfFetchBuffer(packageName) : fetch(packageName).then(function(r) {
           if (!r.ok) throw new Error(r.status + ' : ' + r.url);
           return r.arrayBuffer();
-        }).then(callback, function(e) { console.error('package error: ' + e); throw e; });
+        });
+        got.then(callback, function(e) { console.error('package error: ' + e); throw e; });
       }
       function runWithFS() {
         var dirs = metadata['dirs'];

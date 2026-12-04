@@ -56,7 +56,7 @@
       if (m.type === 'fetch') {
         fetch(m.url).then(function (r) {
           return r.arrayBuffer().then(function (body) {
-            w.postMessage({ type: 'fetched', id: m.id, status: r.status, contentType: r.headers.get('Content-Type') || '', body: body }, [body]);
+            w.postMessage({ type: 'fetched', id: m.id, url: m.url, status: r.status, contentType: r.headers.get('Content-Type') || '', body: body }, [body]);
           });
         }).catch(function (err) {
           w.postMessage({ type: 'fetched', id: m.id, error: String(err && err.message || err) });

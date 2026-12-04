@@ -36,6 +36,27 @@ self.fetch = function (input) {
   });
 };
 
+// TeX Live data packages (tens of MB each) as plain ArrayBuffers, fetched once per worker: an
+// engine reload (more packages, more memory) reuses them instead of fetching, decompressing and
+// holding a second copy. The package loaders (trim_bundle.py) call this.
+var buffers = {};
+function fetchBuffer(input) {
+  var url = new URL(input, BASE).href;
+  return new Promise(function (resolve, reject) {
+    var id = ++nextFetch;
+    fetches[id] = { raw: true, resolve: resolve, reject: function (e) { say('fetch failed: ' + url + ': ' + (e && e.message || e)); reject(e); } };
+    postMessage({ type: 'fetch', id: id, url: url });
+  });
+}
+self.mfFetchBuffer = function (input) {
+  var url = new URL(input, BASE).href;
+  if (!buffers[url]) {
+    buffers[url] = fetchBuffer(url);
+    buffers[url].catch(function () { delete buffers[url]; });
+  }
+  return buffers[url];
+};
+
 // Scripts (BusyTeX, its data package loaders, the driver) are fetched as text and run with
 // importScripts() from a blob: URL, which is what a <script> tag would do on the page.
 function loadScript(src) {
@@ -95,7 +116,10 @@ self.onmessage = function (e) {
     delete fetches[m.id];
     if (!f) return;
     if (m.error) f.reject(new Error(m.error));
-    else f.resolve(new Response(m.body, { status: m.status, headers: { 'Content-Type': m.contentType || 'application/octet-stream' } }));
+    else if (f.raw) {
+      if (m.status !== 200) f.reject(new Error(m.status + ' : ' + m.url));
+      else f.resolve(m.body);
+    } else f.resolve(new Response(m.body, { status: m.status, headers: { 'Content-Type': m.contentType || 'application/octet-stream' } }));
   } else if (m.type === 'init') {
     started = init(m.base);
   } else if (m.type === 'extras') {

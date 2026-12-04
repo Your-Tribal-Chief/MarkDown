@@ -123,7 +123,9 @@
     this.extras.forEach(function (f) {
       var abs = EXTRA_ROOT + '/texmf-dist/' + f.path;
       mkdirs(PATH.dirname(abs));
-      FS.writeFile(abs, f.contents);
+      // canOwn: the file stays a view into the downloaded bundle instead of a second copy.
+      if (exists(FS, abs)) FS.unlink(abs);
+      FS.createDataFile(PATH.dirname(abs), PATH.basename(abs), f.contents, true, true, true);
       if (/^fonts\/map\/(dvips|pdftex)\/.*\.map$/.test(f.path)) maps.push(new TextDecoder('latin1').decode(f.contents));
     });
     // Font packages need their map lines in pdftex.map (what updmap would do on a computer).
