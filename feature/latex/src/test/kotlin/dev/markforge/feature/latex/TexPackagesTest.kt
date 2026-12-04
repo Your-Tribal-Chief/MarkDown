@@ -52,9 +52,10 @@ class TexPackagesTest {
             name acmart
             category Package
             revision 64967
+            relocated 1
             runfiles size=40
-             texmf-dist/bibtex/bst/acmart/ACM-Reference-Format.bst
-             texmf-dist/tex/latex/acmart/acmart.cls
+             RELOC/bibtex/bst/acmart/ACM-Reference-Format.bst
+             RELOC/tex/latex/acmart/acmart.cls
             docfiles size=900
              texmf-dist/doc/latex/acmart/acmart.pdf details="Package documentation"
             catalogue-ctan /macros/latex/contrib/acmart
@@ -104,17 +105,18 @@ class TexPackagesTest {
     private val longPath = "texmf-dist/tex/latex/somepackage/" + "deep/".repeat(25) + "file-with-a-long-name.sty"
 
     @Test fun runtimeFilesAreExtractedAndTheRestSkipped() {
-        for (posix in listOf(false, true)) {
+        // Relocatable packages are archived relative to texmf-dist; the others with the prefix.
+        for ((posix, root) in listOf(false to "texmf-dist/", true to "texmf-dist/", false to "", true to "")) {
             val archive = tar(
                 posix,
-                "texmf-dist/tex/latex/acmart/" to null,
-                "texmf-dist/tex/latex/acmart/acmart.cls" to "\\ProvidesClass{acmart}".toByteArray(),
-                "texmf-dist/fonts/type1/public/libertine/LinLibertineT.pfb" to ByteArray(3000) { it.toByte() },
-                "texmf-dist/fonts/opentype/public/libertine/LinLibertine_R.otf" to ByteArray(10),
-                "texmf-dist/doc/latex/acmart/acmart.pdf" to ByteArray(10),
-                "texmf-dist/source/latex/acmart/acmart.dtx" to ByteArray(10),
+                "${root}tex/latex/acmart/" to null,
+                "${root}tex/latex/acmart/acmart.cls" to "\\ProvidesClass{acmart}".toByteArray(),
+                "${root}fonts/type1/public/libertine/LinLibertineT.pfb" to ByteArray(3000) { it.toByte() },
+                "${root}fonts/opentype/public/libertine/LinLibertine_R.otf" to ByteArray(10),
+                "${root}doc/latex/acmart/acmart.pdf" to ByteArray(10),
+                "${root}source/latex/acmart/acmart.dtx" to ByteArray(10),
                 "tlpkg/tlpobj/acmart.tlpobj" to ByteArray(10),
-                longPath to "x".toByteArray(),
+                root + longPath.removePrefix("texmf-dist/") to "x".toByteArray(),
             )
             val dest = tmp.newFolder()
             val added = ArrayList<String>()
@@ -150,7 +152,9 @@ class TexPackagesTest {
     @Test fun downloadsARealPackage() {
         assumeTrue("set MF_NET_TEST=1 to run", System.getenv("MF_NET_TEST") == "1")
         val packages = TexPackages(tmp.newFolder("net"))
-        assertEquals("ieeetran", packages.packageFor("IEEEtran.cls"))
+        val ieee = packages.packageFor("IEEEtran.cls")
+        val index = File(packages.root, "index-tl2023.tsv")
+        assertEquals("index has ${index.length()} bytes, starts: ${index.readText().take(300)}", "ieeetran", ieee)
         assertEquals("acmart", packages.packageFor("acmart.cls"))
         assertTrue(packages.install("ieeetran") > 0)
         assertTrue(File(packages.treeDir, "tex/latex/ieeetran/IEEEtran.cls").isFile)

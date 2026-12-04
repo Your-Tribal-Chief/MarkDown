@@ -166,22 +166,35 @@ class TexPackages(val root: File, private val http: Http = Http()) {
                     }
                     line.startsWith("runfiles") -> inRunfiles = true
                     line.startsWith(" ") -> if (inRunfiles && name != null) {
-                        val path = line.trim().substringBefore(' ')
-                        if (path.startsWith("texmf-dist/")) {
-                            val rel = path.removePrefix("texmf-dist/")
-                            if (keepRunfile(rel)) out.append(rel.substringAfterLast('/')).append('\t').append(name).append('\n')
-                        }
+                        // Relocatable packages (almost all) list files as "RELOC/tex/…", others as "texmf-dist/tex/…".
+                        val rel = texmfRelative(line.trim().substringBefore(' '))
+                        if (rel != null && keepRunfile(rel)) out.append(rel.substringAfterLast('/')).append('\t').append(name).append('\n')
                     }
                     else -> inRunfiles = false
                 }
             }
         }
 
-        /** Unpacks the texmf-dist runtime files of a TeX Live package archive (a tar stream) into [dest]. */
+        /** "texmf-dist/tex/x.sty", "RELOC/tex/x.sty" or (inside a relocatable archive) "tex/x.sty" -> "tex/x.sty". */
+        fun texmfRelative(path: String): String? {
+            val p = path.removePrefix("./")
+            return when {
+                p.startsWith("texmf-dist/") -> p.removePrefix("texmf-dist/")
+                p.startsWith("RELOC/") -> p.removePrefix("RELOC/")
+                KEEP_PREFIXES.any { p.startsWith(it) } -> p
+                else -> null
+            }
+        }
+
+        /**
+         * Unpacks the runtime files of a TeX Live package archive (a tar stream) into [dest].
+         * Relocatable packages are archived relative to texmf-dist ("tex/latex/…"), the others with
+         * the "texmf-dist/" prefix.
+         */
         fun extractRunfiles(tar: InputStream, dest: File, added: MutableList<String>) {
             var total = 0L
             TarReader.forEach(tar) { path, size, isFile, data ->
-                val rel = path.removePrefix("./").takeIf { it.startsWith("texmf-dist/") }?.removePrefix("texmf-dist/") ?: return@forEach
+                val rel = texmfRelative(path) ?: return@forEach
                 if (!isFile || !keepRunfile(rel)) return@forEach
                 total += size
                 if (total > MAX_PACKAGE_BYTES) throw IOException("Package is larger than ${MAX_PACKAGE_BYTES / (1024 * 1024)} MB")
