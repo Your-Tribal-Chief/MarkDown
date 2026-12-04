@@ -26,9 +26,13 @@ object PackageDownloads {
         var rounds = 0
         while (!result.success && !result.stopped && rounds < MAX_ROUNDS) {
             val missing = TexPackages.missingFiles(result.log).filter { it !in tried }
-            if (missing.isEmpty()) break
+            // Guessed packages (cm-super) only when no named file explains the failure: once the
+            // named ones are installed (e.g. acmart's fonts) the guess is often not needed.
+            val direct = if (missing.isNotEmpty()) emptyList() else TexPackages.missingPackages(result.log).filter { "pkg:$it" !in tried && it !in packages.installed() }
+            if (missing.isEmpty() && direct.isEmpty()) break
             tried += missing
-            val toInstall = LinkedHashSet<String>()
+            tried += direct.map { "pkg:$it" }
+            val toInstall = LinkedHashSet<String>(direct)
             var offline = false
             for (file in missing) {
                 progress("Looking up $file in TeX Live")

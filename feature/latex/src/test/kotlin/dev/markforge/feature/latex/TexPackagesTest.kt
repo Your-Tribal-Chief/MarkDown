@@ -39,6 +39,27 @@ class TexPackagesTest {
         )
     }
 
+    @Test fun classesThatOnlyWarnAreUnderstood() {
+        // acmart checks with \IfFileExists and falls back with a warning instead of an error.
+        val log = """
+            Class acmart Warning: You do not have the libertine package installed.  Please
+            (acmart)              upgrade your TeX on input line 852.
+            Class acmart Warning: You do not have the inconsolata (zi4.sty) package
+            (acmart)              installed.  Please upgrade your TeX on input line 855.
+            Class acmart Warning: You do not have the newtxmath package installed.
+            (acmart)              Please upgrade your TeX on input line 858.
+        """.trimIndent()
+        assertEquals(listOf("newtxmath.sty", "libertine.sty", "zi4.sty"), TexPackages.missingFiles(log).sorted().let { listOf("newtxmath.sty", "libertine.sty", "zi4.sty").filter(it::contains) })
+        assertEquals(setOf("libertine.sty", "zi4.sty", "newtxmath.sty"), TexPackages.missingFiles(log).toSet())
+    }
+
+    @Test fun bitmapOnlyComputerModernNeedsCmSuper() {
+        val log = "LaTeX Font Info:    Checking defaults for T1/cmr/m/n on input line 2.\n" +
+            "./main.tex:10: pdfTeX error (font expansion): auto expansion is only possible w\nith scalable fonts."
+        assertEquals(listOf("cm-super"), TexPackages.missingPackages(log))
+        assertTrue(TexPackages.missingPackages("T1/lmr/m/n auto expansion is only possible with scalable fonts").isEmpty())
+    }
+
     @Test fun wrappedLogLinesAreJoined() {
         // TeX breaks log lines after 79 characters.
         val first = "! LaTeX Error: File `a-really-long-package-name-that-wraps-at-the-log-width-abc"

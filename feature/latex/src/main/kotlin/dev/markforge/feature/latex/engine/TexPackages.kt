@@ -218,7 +218,26 @@ class TexPackages(val root: File, private val http: Http = Http()) {
         private val MKTEX = Regex("(?:Running|running) mktex(?:tfm|pk|mf) ([A-Za-z0-9_.+-]+)")
         private val TYPE1 = Regex("\\(file ([A-Za-z0-9_.+-]+\\.pf[ab])\\): cannot open Type 1 font")
         private val BST = Regex("I couldn't open style file ([A-Za-z0-9_.+-]+\\.bst)")
+        // Classes that check with \IfFileExists and only warn, e.g. acmart: "You do not have the
+        // libertine package installed" / "the inconsolata (zi4.sty) package".
+        private val NOT_INSTALLED = Regex("You do not\\s+have the ([A-Za-z0-9_-]+)(?:\\s+\\(([A-Za-z0-9_.-]+\\.sty)\\))?\\s+package\\s+installed")
+        /** A LaTeX warning's continuation lines start with "(classname)" and spaces. */
+        private val CONTINUATION = Regex("\n\\([A-Za-z0-9@_.-]+\\)\\s+")
         private val ENC = Regex("cannot open encoding file for reading[^\\n]*?\\(file ([A-Za-z0-9_.+-]+\\.enc)\\)|\\(file ([A-Za-z0-9_.+-]+\\.enc)\\): cannot open encoding file")
+
+        /**
+         * Packages a failed compile needs that no file name points to. pdfTeX can't make bitmap
+         * fonts on the phone, so T1-encoded Computer Modern (\\usepackage[T1]{fontenc} without
+         * lmodern) needs the scalable cm-super fonts.
+         */
+        fun missingPackages(log: String): List<String> {
+            val flat = log.replace("\r", "").replace("\n", "")
+            val bitmapOnly = flat.contains("auto expansion is only possible with scalable fonts") ||
+                Regex("mktexpk[^\\n]*\\b(ec|tc)[a-z]{2}\\d{4}").containsMatchIn(log) ||
+                log.contains("cannot find Type 1 font") || log.contains("Font ec")
+            val t1ComputerModern = Regex("(?:T1|TS1)/cm(?:r|ss|tt|vtt|fib|fr|dh)/").containsMatchIn(log)
+            return if (bitmapOnly && t1ComputerModern) listOf("cm-super") else emptyList()
+        }
 
         /** Extensions of files TeX Live provides (not images or bibliographies, which are the user's). */
         private val FETCHABLE = setOf("sty", "cls", "clo", "def", "cfg", "fd", "ltx", "ldf", "ini", "bst", "tfm", "vf", "pfb", "pfa", "enc", "map", "dict", "lbx", "bbx", "cbx", "csf")
@@ -231,7 +250,7 @@ class TexPackages(val root: File, private val http: Http = Http()) {
             val unwrapped = log.replace("\r\n", "\n")
             val joined = unwrapped.lines().fold(StringBuilder()) { sb, l -> sb.append(l).append(if (l.length == 79) "" else "\n") }.toString()
             val found = LinkedHashSet<String>()
-            for (text in listOf(joined, unwrapped)) {
+            for (text in listOf(joined, unwrapped, joined.replace(CONTINUATION, " "))) {
                 FILE_NOT_FOUND.findAll(text).forEach { found += it.groupValues[1] }
                 CANT_FIND.findAll(text).forEach { m -> val n = m.groupValues[1]; found += if (n.contains('.')) n else "$n.tex" }
                 TFM.findAll(text).forEach { found += it.groupValues[1] + ".tfm" }
@@ -239,6 +258,7 @@ class TexPackages(val root: File, private val http: Http = Http()) {
                 TYPE1.findAll(text).forEach { found += it.groupValues[1] }
                 BST.findAll(text).forEach { found += it.groupValues[1] }
                 ENC.findAll(text).forEach { m -> found += (m.groupValues[1].ifEmpty { m.groupValues[2] }) }
+                NOT_INSTALLED.findAll(text).forEach { m -> found += m.groupValues[2].ifEmpty { m.groupValues[1] + ".sty" } }
             }
             return found.filter { f ->
                 val ext = f.substringAfterLast('.', "").lowercase()
