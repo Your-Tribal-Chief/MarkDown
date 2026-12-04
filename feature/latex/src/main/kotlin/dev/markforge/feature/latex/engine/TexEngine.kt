@@ -338,9 +338,31 @@ class TexEngine(private val appContext: Context) {
         private var bytes = 0L
         private var reported = false
 
-        override fun read(): Int = super.read().also { if (it >= 0) bytes++ }
+        override fun read(): Int {
+            val r = try {
+                super.read()
+            } catch (e: RuntimeException) {
+                throw failed(e)
+            }
+            if (r >= 0) bytes++
+            return r
+        }
 
-        override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it > 0) bytes += it }
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            val n = try {
+                super.read(b, off, len)
+            } catch (e: RuntimeException) {
+                throw failed(e)
+            }
+            if (n > 0) bytes += n
+            return n
+        }
+
+        /** The decoder reports corrupt data as a RuntimeException; the WebView expects an IOException. */
+        private fun failed(e: RuntimeException): java.io.IOException {
+            note("reading $name failed after %.1f MB: $e".format(bytes / 1e6))
+            return java.io.IOException("Couldn't decompress $name: ${e.message}", e)
+        }
 
         override fun close() {
             if (!reported) {

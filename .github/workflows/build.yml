@@ -244,7 +244,7 @@ jobs:
         run: |
           python3 .github/scripts/annotate_failures.py device-log.txt logcat.txt --notice-only-on-success | tee report-device.txt
           if [ -f release-smoke.txt ]; then echo "RELEASE SMOKE"; tail -n 40 release-smoke.txt; fi | tee -a report-device.txt
-          if [ -f logcat-release.txt ]; then grep -E "FATAL|AndroidRuntime|MarkForge" logcat-release.txt | tail -n 60 | tee -a report-device.txt; fi
+          if [ -f logcat-release.txt ]; then grep -E "FATAL|AndroidRuntime|MarkForge" logcat-release.txt | grep -v "uiautomator\|RuntimeInit\|boot image\|lock profiling\|Shutting down VM" | tail -n 60 | tee -a report-device.txt; fi
 
       - name: Collect screenshots
         if: always()

@@ -70,7 +70,7 @@ There is no server and no fake HTML-to-PDF step: MarkForge runs **pdfTeX 1.40.25
 - **Worker** (`assets/tex/engine_worker.js`): pdfTeX runs in a Web Worker started from a blob URL; the page (`engine_bridge.js`) forwards its requests to `WebViewAssetLoader`, so nothing reaches the network. Stop terminates the worker at once and starts a new one; a worker that runs out of memory dies alone instead of the WebView renderer.
 - **Driver** (`assets/tex/markforge_tex.js`): reuses BusyTeX's module loader and package resolver, so a document only loads the data packages it needs, then runs its own pass loop: `pdflatex` → `bibtex8` (when there are citations) → `pdflatex`, repeating until TeX stops asking for a rerun (max 4), so `\ref`, `\cite`, the table of contents and page numbers resolve. BusyTeX's stock pipeline runs pdflatex only once without a bibliography.
 - **Android host** (`TexEngine`): the WebView loads `https://appassets.androidplatform.net/assets/tex/engine.html` through `WebViewAssetLoader` (WASM served as `application/wasm`); project files are served from the project folder (and nothing outside it); the PDF streams back over the JS bridge into `<main>.pdf`; the full log is written to `<main>.log` and parsed into errors, warnings and bad boxes with file and line (`TexLogParser`, tested against real logs from this engine).
-- **Verified in CI**: `RealCompileSmokeTest` runs the exact shipped (trimmed) assets in headless Chrome and compiles a document using `amsmath`, `graphicx` (PNG), `booktabs`, `enumitem`, `listings`, `hyperref`, TikZ and a BibTeX citation (must produce `%PDF-` with no undefined references), a document loading about 25 common packages (`siunitx`, `tcolorbox`, `algorithmicx`, `cleveref`, `microtype`, `natbib`, `mathtools`, `titlesec`, …), every bundled template, a Beamer deck, and a broken file (must fail with `broken.tex:4:`). On the emulator, the minified release APK is also driven end to end (`tools/devicesmoke/release_smoke.py`): create a project, compile it to PDF, render shared Markdown.
+- **Verified in CI**: `RealCompileSmokeTest` runs the exact shipped (trimmed, Brotli-compressed) assets in headless Chrome, both through the driver directly and through the app's own `engine.html` + bridge + worker (including a document that needs more TeX memory, and Stop on a compile that never ends), and compiles a document using `amsmath`, `graphicx` (PNG), `booktabs`, `enumitem`, `listings`, `hyperref`, TikZ and a BibTeX citation (must produce `%PDF-` with no undefined references), a document loading about 25 common packages (`siunitx`, `tcolorbox`, `algorithmicx`, `cleveref`, `microtype`, `natbib`, `mathtools`, `titlesec`, …), every bundled template, a Beamer deck, and a broken file (must fail with `broken.tex:4:`). On the emulator, the minified release APK is also driven end to end (`tools/devicesmoke/release_smoke.py`): create a project, compile it to PDF, render shared Markdown.
 
 **Limitations, honestly stated**
 - pdfLaTeX only (no XeLaTeX/LuaLaTeX), so system fonts via `fontspec` aren't available.
@@ -80,12 +80,16 @@ There is no server and no fake HTML-to-PDF step: MarkForge runs **pdfTeX 1.40.25
 
 ### App size
 
-| | 0.4.2 | 0.5.0 |
-|---|---|---|
-| TeX Live data in the APK | ~139 MB | ~49 MB |
-| App code (R8 shrinking, release build) | ~12 MB | ~3 MB |
+| | 0.4.2 (debug) | 0.5.0 | 0.6.0 |
+|---|---|---|---|
+| Whole APK | 171 MB | ~58 MB | **~45 MB** |
+| TeX engine + TeX Live data in the APK | ~150 MB | ~51 MB | ~39 MB |
+| App code (R8 shrinking, release build) | ~12 MB | ~3 MB | ~3 MB |
 
-The rest is the pdfTeX WebAssembly engine (~13 MB compressed), PGF/TikZ, MathJax/Mermaid and fonts.
+0.6.0 stores Type 1 fonts decrypted (about 9 MB less, see above) and ships the pdfTeX WebAssembly
+engine and the TeX Live packages Brotli-compressed (`trim_bundle.py --brotli`, about 14 MB less
+than the APK's own deflate). `TexEngine` decompresses them as the WebView reads them, which adds
+roughly a second to the engine's start; the engine log notes the time for each file.
 
 ### How the glass works
 
