@@ -168,7 +168,7 @@ jobs:
         run: |
           D=feature/latex/build/texpkg-check
           if [ -d "$D" ]; then
-            { echo "===== TeX package download check"; cat "$D/report.txt" 2>/dev/null; } >> report-build.txt
+            { echo "===== TeX package download check"; cat "$D/report.txt" 2>/dev/null || echo "(no report)"; } >> report-build.txt
             tar czf texpkg-check.tgz -C "$D" . || true
           fi
 
@@ -367,8 +367,8 @@ jobs:
             echo "build: ${{ needs.build.result }}"
             echo "device-tests: ${{ needs.device-tests.result }}"
             echo "release: ${{ needs.release.result }}"
-            echo; echo "===== build"; cat report-build.txt 2>/dev/null
-            echo; echo "===== device"; cat report-device.txt 2>/dev/null
+            echo; echo "===== build"; cat report-build.txt 2>/dev/null || true
+            echo; echo "===== device"; cat report-device.txt 2>/dev/null || true
           } > ci-status.txt
           cat ci-status.txt
           FILES="ci-status.txt"

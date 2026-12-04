@@ -50,8 +50,7 @@ class PackageDownloadCompileTest {
             ).directory(File(root, "tools/texsmoke")).redirectError(File(out, "compile-$round.stderr.txt")).start()
             val json = process.inputStream.bufferedReader().readText()
             check(process.waitFor(20, TimeUnit.MINUTES)) { "compile timed out" }
-            val log = Regex("\"fullLog\":\"((?:[^\"\\\\]|\\\\.)*)\"").find(json)?.groupValues?.get(1)
-                ?.replace("\\n", "\n")?.replace("\\\"", "\"")?.replace("\\\\", "\\").orEmpty()
+            val log = jsonString(json, "fullLog")
             File(out, "compile-$round.log").writeText(log.ifEmpty { json })
             val exit = Regex("\"exitCode\":(-?\\d+)").find(json)?.groupValues?.get(1)?.toInt() ?: -1
             report.append("round $round: exit $exit, ${(System.currentTimeMillis() - started) / 1000} s, installed ${packages.installed()}\n")
@@ -63,5 +62,32 @@ class PackageDownloadCompileTest {
         println(report)
         assertTrue("acmart wasn't downloaded:\n$report", "acmart" in packages.installed())
         assertTrue("the ACM paper didn't compile:\n$report\n" + outcome.result.log.takeLast(6000), outcome.result.success)
+    }
+
+    /** The string value of [key] in a flat JSON object (no regex: the log is megabytes long). */
+    private fun jsonString(json: String, key: String): String {
+        val start = json.indexOf("\"$key\":\"").takeIf { it >= 0 } ?: return ""
+        val sb = StringBuilder()
+        var i = start + key.length + 4
+        while (i < json.length) {
+            val c = json[i]
+            when {
+                c == '"' -> return sb.toString()
+                c == '\\' && i + 1 < json.length -> {
+                    when (val n = json[i + 1]) {
+                        'n' -> sb.append('\n')
+                        't' -> sb.append('\t')
+                        'r' -> sb.append('\r')
+                        'u' -> { sb.append(json.substring(i + 2, i + 6).toInt(16).toChar()); i += 4 }
+                        else -> sb.append(n)
+                    }
+                    i += 2
+                    continue
+                }
+                else -> sb.append(c)
+            }
+            i++
+        }
+        return sb.toString()
     }
 }
