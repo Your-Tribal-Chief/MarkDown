@@ -50,6 +50,10 @@ if LOGCAT:
             out.append("CRASH\n" + "\n".join(block[:40]))
         elif "chromium" in line and ("Uncaught" in line or "CONSOLE" in line and "error" in line.lower()):
             out.append("WEBVIEW " + line.strip()[:400])
+    # Why an app process ended without a Java crash (low memory killer, native crash).
+    deaths = [l.strip()[:300] for l in cat if re.search(r"lowmemorykiller|Fatal signal|Process dev\.markforge\S* \(pid \d+\) has died|Killing \d+:dev\.markforge|am_kill.*markforge|backtrace:|Abort message", l)]
+    if deaths:
+        out.append("PROCESS DEATHS\n" + "\n".join(deaths[-25:]))
     tagged = [l.strip()[:300] for l in cat if "MarkForgeTex" in l or "MarkForgeGlass" in l or "MarkForgeReader" in l]
     if tagged:
         reader = [l for l in tagged if "MarkForgeReader" in l]

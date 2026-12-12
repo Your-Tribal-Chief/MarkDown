@@ -69,7 +69,8 @@ def wait_for(label, timeout, exact=True, enabled=None):
         time.sleep(2)
     shot("timeout_" + re.sub(r"\W+", "_", label))
     seen = sorted({x["text"] or x["desc"] for x in nodes() if x["text"] or x["desc"]})
-    raise SystemExit(f"Timed out waiting for '{label}'. On screen: {seen[:40]}")
+    engine = adb("logcat", "-d", "-s", "MarkForgeTex:I", check=False).strip().splitlines()[-60:]
+    raise SystemExit(f"Timed out waiting for '{label}'. On screen: {seen[:40]}\nTeX engine log:\n" + "\n".join(engine))
 
 
 def tap(label, timeout=30, exact=True, enabled=None):

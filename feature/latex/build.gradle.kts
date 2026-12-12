@@ -77,16 +77,17 @@ val fetchTexBundle by tasks.registering {
                 }
             }
         }
-        // The engine and its JS glue are shipped as downloaded.
+        // The engine and its JS glue are shipped as downloaded (the .wasm is Brotli-compressed below).
+        File(outDir, "busytex.wasm.br").delete()
         listOf("busytex.wasm", "busytex.js", "busytex_pipeline.js").forEach { File(cacheDir, it).copyTo(File(outDir, it), overwrite = true) }
         // The TeX Live data packages are trimmed to what pdfLaTeX + BibTeX can use (see the script).
         val packages = files.map { it["name"] as String }.filter { it.endsWith(".data") }.map { it.removeSuffix(".data") }
         val script = rootProject.file("tools/texbundle/trim_bundle.py")
-        val process = ProcessBuilder(listOf("python3", script.absolutePath, cacheDir.absolutePath, outDir.absolutePath) + packages)
+        val process = ProcessBuilder(listOf("python3", script.absolutePath, "--brotli", cacheDir.absolutePath, outDir.absolutePath) + packages)
             .redirectErrorStream(true)
             .start()
         val report = process.inputStream.bufferedReader().readText()
-        if (process.waitFor() != 0) throw GradleException("Trimming the TeX bundle failed (needs python3; pip install lz4 makes it fast):\n$report")
+        if (process.waitFor() != 0) throw GradleException("Trimming the TeX bundle failed (needs python3; pip install lz4 brotli):\n$report")
         logger.lifecycle(report)
     }
 }
@@ -117,6 +118,7 @@ tasks.withType<Test>().configureEach {
     systemProperty("markforge.texbundle", texBundleOut.get().dir("tex").asFile.absolutePath)
     systemProperty("markforge.root", rootProject.projectDir.absolutePath)
     environment("MF_TEX_SMOKE", System.getenv("MF_TEX_SMOKE") ?: "")
+    environment("MF_NET_TEST", System.getenv("MF_NET_TEST") ?: "")
 }
 
 dependencies {
@@ -127,10 +129,13 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.webkit)
     implementation(libs.androidx.documentfile)
+    implementation(libs.brotli.dec)
+    implementation(libs.xz)
     implementation(libs.koin.android)
     implementation(libs.koin.androidx.compose)
     debugImplementation(libs.compose.ui.tooling)
 
     testImplementation(libs.junit)
+    testImplementation("org.apache.commons:commons-compress:1.26.1")
     testImplementation(libs.kotlinx.coroutines.test)
 }

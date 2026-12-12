@@ -20,3 +20,8 @@
 -keepclassmembers class <1> {
     static <1>$Companion Companion;
 }
+
+# The Brotli decoder (TeX bundle assets) finds its static dictionary with
+# Class.forName("<its package>.DictionaryData"); without this R8 removes or renames it and every
+# Brotli stream that uses the dictionary fails ("brotli dictionary is not set").
+-keep class org.brotli.dec.** { *; }

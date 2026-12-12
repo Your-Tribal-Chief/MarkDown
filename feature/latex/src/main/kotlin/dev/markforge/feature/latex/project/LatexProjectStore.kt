@@ -6,6 +6,7 @@ import dev.markforge.core.model.LatexFileKind
 import dev.markforge.core.model.LatexProject
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -66,6 +67,37 @@ class LatexProjectStore(val root: File) {
         return get(dir.name)!! to stats
     }
 
+    /**
+     * Creates a project from a .zip, like Overleaf's "Upload Project". A zip that holds a single
+     * folder (zipped on a computer, or a GitHub archive) gives that folder's contents.
+     */
+    fun importZipProject(name: String, open: () -> InputStream): Pair<LatexProject, ImportStats> {
+        root.mkdirs()
+        val staging = File(root, ".import-${System.nanoTime()}")
+        try {
+            val stats = ZipImporter.extract(open, staging)
+            if (stats.files == 0) {
+                throw IOException("That .zip has no files MarkForge can import." + if (stats.skipped.isNotEmpty()) " Skipped: " + stats.skipped.take(3).joinToString() else "")
+            }
+            val content = ZipImporter.singleTopFolder(staging) ?: staging
+            val dir = PathSanitizer.uniqueFile(root, PathSanitizer.sanitizeFileName(name, "Imported project"))
+            if (!content.renameTo(dir)) {
+                // Different storage volume (shouldn't happen inside filesDir): copy instead.
+                content.copyRecursively(dir)
+            }
+            return get(dir.name)!! to stats
+        } finally {
+            staging.deleteRecursively()
+        }
+    }
+
+    /** Unpacks a .zip into [folder] of the project ("" = root). Files that already exist are kept. */
+    fun importZipInto(project: LatexProject, folder: String, open: () -> InputStream): ImportStats {
+        val stats = ZipImporter.extract(open, folderDir(project, folder))
+        if (stats.files == 0 && stats.folders == 0) throw IOException("Nothing in that .zip could be added." + if (stats.skipped.isNotEmpty()) " Skipped: " + stats.skipped.take(3).joinToString() else "")
+        return stats
+    }
+
     /** Copies a picked folder into [folder] of the project (e.g. "" for the root, "sections"). */
     fun importFolder(project: LatexProject, folder: String, source: ImportNode): Pair<String, ImportStats> {
         val parent = folderDir(project, folder)
@@ -93,25 +125,35 @@ class LatexProjectStore(val root: File) {
 
     fun delete(project: LatexProject): Boolean = dirOf(project).deleteRecursively()
 
-    /** All files and folders, folders first, as paths relative to the project root. */
+    /**
+     * All files and folders as paths relative to the project root, in tree order: each folder is
+     * followed by its own contents (folders first, then files, by name), so a list shows them
+     * nested under the folder they belong to.
+     */
     fun tree(project: LatexProject): List<LatexFile> {
         val base = dirOf(project)
-        return base.walkTopDown()
-            .onEnter { it == base || !it.name.startsWith(".") }
-            .filter { it != base && !it.name.startsWith(".") }
-            .map { f ->
+        val out = ArrayList<LatexFile>()
+        fun visit(dir: File, depth: Int) {
+            if (depth > 32) return
+            val children = dir.listFiles()?.filter { !it.name.startsWith(".") }.orEmpty()
+                .sortedWith(compareBy<File>({ !it.isDirectory }, { it.name.lowercase() }, { it.name }))
+            for (f in children) {
                 val rel = f.relativeTo(base).invariantSeparatorsPath
-                LatexFile(rel, if (f.isDirectory) LatexFileKind.OTHER else LatexFileKind.of(f.name), if (f.isFile) f.length() else 0L, f.isDirectory)
+                out += LatexFile(rel, if (f.isDirectory) LatexFileKind.OTHER else LatexFileKind.of(f.name), if (f.isFile) f.length() else 0L, f.isDirectory)
+                if (f.isDirectory) visit(f, depth + 1)
             }
-            .sortedWith(compareBy<LatexFile>({ it.relativePath.substringBeforeLast('/', "") }, { !it.isDirectory }, { it.relativePath.lowercase() }))
-            .toList()
+        }
+        visit(base, 0)
+        return out
     }
 
     fun file(project: LatexProject, rel: String): File =
         PathSanitizer.resolveInside(dirOf(project), rel) ?: throw IOException("That path is outside the project.")
 
     fun createFile(project: LatexProject, rel: String, content: String = ""): String {
-        val cleanRel = cleanRelative(rel)
+        var cleanRel = cleanRelative(rel)
+        // "chapter1" means chapter1.tex.
+        if (!cleanRel.substringAfterLast('/').contains('.')) cleanRel += ".tex"
         val ext = cleanRel.substringAfterLast('.', "").lowercase()
         require(ext in EDITABLE_EXTENSIONS) { "Use one of: ${EDITABLE_EXTENSIONS.sorted().joinToString { ".$it" }}" }
         val target = file(project, cleanRel)

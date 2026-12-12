@@ -49,6 +49,8 @@ data class CompileResult(
     val diagnostics: List<CompileError>,
     val passes: Int,
     val durationMs: Long,
+    /** The user stopped the compile. */
+    val stopped: Boolean = false,
 ) {
     val errors: List<CompileError> get() = diagnostics.filter { it.severity == Severity.ERROR }
     val warnings: List<CompileError> get() = diagnostics.filter { it.severity != Severity.ERROR }
