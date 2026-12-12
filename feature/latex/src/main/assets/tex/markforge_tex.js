@@ -136,6 +136,19 @@
     Module.__mfExtras = this.extrasVersion;
   };
 
+  /** End of the highest 64 KB block above [floor] that isn't all zero (scanning from the top). */
+  function dirtyTop(u8, floor) {
+    var words = new Int32Array(u8.buffer, 0, u8.length >> 2);
+    var BLOCK = 16384; // 64 KB of 32-bit words
+    for (var end = words.length; end > floor >> 2; end -= BLOCK) {
+      var start = Math.max(end - BLOCK, 0);
+      for (var i = end - 1; i >= start; i--) {
+        if (words[i] !== 0) return Math.min(u8.length, end * 4);
+      }
+    }
+    return floor;
+  }
+
   function exists(FS, path) {
     try { return FS.analyzePath(path).exists; } catch (e) { return false; }
   }
@@ -224,13 +237,19 @@
 
     var texName = PATH.basename(mainTex);
     var stem = texName.replace(/\.tex$/, '');
-    var memHeader = Uint8Array.from(Module.HEAPU8.slice(0, p.mem_header_size));
+    // The pristine first 64 MB (static data and stack), restored after every run. Captured once
+    // per engine: it is the same for every compile, and a copy per compile costs 64 MB each time.
+    if (!Module.__mfHeader) Module.__mfHeader = Module.HEAPU8.slice(0, p.mem_header_size);
+    var memHeader = Module.__mfHeader;
     var run = function (cmd) {
       // Emscripten's callMain() prepends the program name to the array it is given, so a reused
       // array would make the 2nd pass run "busytex /bin/busytex pdflatex ..." and exit 1. Copy it.
       var r = Module.callMainWithRedirects(cmd.slice(), false);
-      // BusyTeX's applets aren't re-entrant: restore pristine memory after every run.
-      Module.HEAPU8.fill(0);
+      // BusyTeX's applets aren't re-entrant: restore pristine memory after every run. The engine
+      // starts with 512 MB of WebAssembly memory but a run touches only the lower part; zeroing
+      // all of it (as BusyTeX does) makes every page resident, so only the touched part is zeroed
+      // and the rest is never backed by RAM.
+      Module.HEAPU8.fill(0, 0, dirtyTop(Module.HEAPU8, p.mem_header_size));
       Module.HEAPU8.set(memHeader);
       return r;
     };

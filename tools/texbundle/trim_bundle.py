@@ -380,6 +380,33 @@ def brotli_compress(out_dir, packages):
     print(f"brotli: {before/1e6:.1f} -> {after/1e6:.1f} MB ({len(names)} files)")
 
 
+PIPELINE_PATCHES = [
+    # After creating the engine, BusyTeX checks that memory above the 64 MB header is zero with
+    # HEAP32.slice(...).every(...): slice() copies ~450 MB (a huge memory spike on a phone, and
+    # seconds of work) to check memory that a fresh WebAssembly instance always has zeroed.
+    (
+        "if(!(this.mem_header_size % 4 == 0 && initialized_module.HEAP32.slice(this.mem_header_size / 4).every(x => x == 0)))",
+        "if(!(this.mem_header_size % 4 == 0))",
+    ),
+]
+
+
+def patch_pipeline(out_dir):
+    """Applies PIPELINE_PATCHES to busytex_pipeline.js in out_dir (fails loudly if one no longer applies)."""
+    path = os.path.join(out_dir, "busytex_pipeline.js")
+    if not os.path.exists(path):
+        return
+    src = open(path, encoding="utf-8").read()
+    for old, new in PIPELINE_PATCHES:
+        if new in src:
+            continue
+        if old not in src:
+            raise SystemExit(f"busytex_pipeline.js patch no longer applies: {old[:60]}...")
+        src = src.replace(old, new)
+    open(path, "w", encoding="utf-8").write(src)
+    print(f"patched busytex_pipeline.js ({len(PIPELINE_PATCHES)} change)")
+
+
 def main():
     args = sys.argv[1:]
     use_brotli = "--brotli" in args
@@ -411,6 +438,7 @@ def main():
         print(f"{name:40s} {len(meta['files']):5d} -> {len(kept):5d} files  {len(data)/1e6:6.1f} -> {len(blob)/1e6:6.1f} MB  ({fonts} Type 1 fonts stored decrypted)")
     print(f"{'total':40s} {'':20s}{grand_before/1e6:6.1f} -> {grand_after/1e6:6.1f} MB (uncompressed)")
     check_js_loader(out_dir, packages, expected)
+    patch_pipeline(out_dir)
     if use_brotli:
         brotli_compress(out_dir, packages)
 
