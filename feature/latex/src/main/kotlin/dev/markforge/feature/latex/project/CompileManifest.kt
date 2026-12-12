@@ -23,7 +23,7 @@ object CompileManifest {
      * [extras] are the files of packages downloaded on the phone (relative to their texmf-dist),
      * [extrasVersion] changes whenever that set changes.
      */
-    fun toJson(entries: List<Entry>, mainFile: String, maxPasses: Int, extras: List<String> = emptyList(), extrasVersion: String = ""): String {
+    fun toJson(entries: List<Entry>, mainFile: String, maxPasses: Int, extras: List<String> = emptyList(), extrasVersion: String = "", preamble: String = ""): String {
         fun q(s: String) = buildString {
             append('"')
             s.forEach { c ->
@@ -40,6 +40,6 @@ object CompileManifest {
         }
         val files = entries.joinToString(",") { e -> """{"path":${q(e.path)},"text":${e.text},"dir":${e.dir}}""" }
         val extraFiles = extras.joinToString(",") { q(it) }
-        return """{"main":${q(mainFile)},"maxPasses":$maxPasses,"files":[$files],"extras":{"version":${q(extrasVersion)},"files":[$extraFiles]}}"""
+        return """{"main":${q(mainFile)},"maxPasses":$maxPasses,"files":[$files],"extras":{"version":${q(extrasVersion)},"files":[$extraFiles]},"preamble":${q(preamble)}}"""
     }
 }

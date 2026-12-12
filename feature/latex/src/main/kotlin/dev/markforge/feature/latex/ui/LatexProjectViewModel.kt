@@ -73,6 +73,8 @@ class LatexProjectViewModel(
     private var autosave: Job? = null
     /** Packages the last compile downloaded (named in the "Compiled" message). */
     private var lastFetched: List<String> = emptyList()
+    /** The last compile replaced bitmap-only fonts with Latin Modern. */
+    private var usedLatinModern = false
 
     init {
         viewModelScope.launch {
@@ -176,7 +178,8 @@ class LatexProjectViewModel(
                     pdfVersion = if (result.success) System.currentTimeMillis() else it.pdfVersion,
                     message = when {
                         result.success -> "Compiled in %s (%d %s)".format(formatDuration(result.durationMs), result.passes, if (result.passes == 1) "pass" else "passes") +
-                            if (lastFetched.isNotEmpty()) ". Downloaded from TeX Live and kept for offline use: ${lastFetched.joinToString()}" else ""
+                            (if (lastFetched.isNotEmpty()) ". Downloaded from TeX Live and kept for offline use: ${lastFetched.joinToString()}" else "") +
+                            if (usedLatinModern) ". Used Latin Modern for fonts that exist here only as bitmaps (looks the same as Computer Modern)" else ""
                         result.stopped -> "Compile stopped."
                         else -> null
                     },
@@ -193,12 +196,19 @@ class LatexProjectViewModel(
      * phone for every project.
      */
     private suspend fun compileFetchingPackages(p: LatexProject, dir: File): CompileResult = withContext(Dispatchers.IO) {
-        suspend fun once() = engine.compile(dir, CompileManifest.entries(store.tree(p), p.mainFile), p.mainFile)
+        suspend fun once(preamble: String = "") = engine.compile(dir, CompileManifest.entries(store.tree(p), p.mainFile), p.mainFile, preamble = preamble)
         if (!LatexSettings.autoDownload(appContext)) {
             lastFetched = emptyList()
             return@withContext once()
         }
-        val outcome = PackageDownloads.compile(engine.packages, progress = { line -> _state.update { it.copy(fetching = line) } }) { once() }
+        // Show how far a download is ("Downloading newtx: 2.3 MB"), so a slow connection doesn't look stuck.
+        engine.packages.onDownload = { what, bytes -> _state.update { it.copy(fetching = "Downloading %s: %.1f MB".format(what, bytes / 1e6)) } }
+        val outcome = try {
+            PackageDownloads.compile(engine.packages, progress = { line -> _state.update { it.copy(fetching = line) } }) { preamble -> once(preamble) }
+        } finally {
+            engine.packages.onDownload = null
+        }
+        usedLatinModern = outcome.usedLatinModern
         _state.update { it.copy(fetching = null) }
         lastFetched = outcome.downloaded
         val result = outcome.result

@@ -63,11 +63,21 @@ class TexPackagesTest {
         assertEquals(setOf("libertine.sty", "zi4.sty", "newtxmath.sty"), TexPackages.missingFiles(log).toSet())
     }
 
-    @Test fun bitmapOnlyComputerModernNeedsCmSuper() {
+    @Test fun bitmapOnlyComputerModernFallsBackToLatinModern() {
         val log = "LaTeX Font Info:    Checking defaults for T1/cmr/m/n on input line 2.\n" +
-            "./main.tex:10: pdfTeX error (font expansion): auto expansion is only possible w\nith scalable fonts."
-        assertEquals(listOf("cm-super"), TexPackages.missingPackages(log))
-        assertTrue(TexPackages.missingPackages("T1/lmr/m/n auto expansion is only possible with scalable fonts").isEmpty())
+            "!pdfTeX error: /bin/busytex (file ectt1200): Font ectt1200 at 600 not found\n" +
+            "kpathsea: Running mktexpk --mfmode / --bdpi 600 --mag 1+0/600 --dpi 600 ectt1200\n"
+        assertEquals(TexPackages.LATIN_MODERN, TexPackages.fontFallback(log))
+        // mktexpk's arguments aren't file names.
+        assertTrue(TexPackages.missingFiles(log).isEmpty())
+        assertNull(TexPackages.fontFallback("T1/lmr/m/n ok"))
+    }
+
+    @Test fun xelatexDocumentsAreRecognised() {
+        val log = "/texmf/texmf-dist/tex/latex/fontspec/fontspec.sty:45: Fatal Package fontspec Er\n" +
+            "ror: The fontspec package requires either XeTeX or\n(fontspec)                      LuaTeX.\n"
+        assertTrue(TexPackages.needsXeOrLuaTeX(log))
+        assertFalse(TexPackages.needsXeOrLuaTeX("! LaTeX Error: File `acmart.cls' not found."))
     }
 
     @Test fun wrappedLogLinesAreJoined() {

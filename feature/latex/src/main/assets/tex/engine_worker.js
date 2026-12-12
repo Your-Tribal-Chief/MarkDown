@@ -89,7 +89,7 @@ async function compile(m) {
     await started;
     await extrasSet;
     if (!tex) throw new Error('The TeX engine failed to start.');
-    var res = await tex.compile(m.files, m.main, { maxPasses: m.maxPasses || 4 });
+    var res = await tex.compile(m.files, m.main, { maxPasses: m.maxPasses || 4, preamble: m.preamble || '' });
     var pdf = res.pdf || null;
     postMessage({
       type: 'result', jobId: m.jobId, pdf: pdf,

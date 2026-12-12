@@ -66,7 +66,7 @@ await page.addInitScript(() => {
 await page.goto(base + '/assets/tex/engine.html');
 const extras = walk(extraDir);
 const manifest = {
-  main, maxPasses: 4,
+  main, maxPasses: 4, preamble: process.env.MF_PREAMBLE || '',
   files: walk(projectDir).filter(f => !/\.(aux|log|toc|out|bbl|blg|pdf)$/.test(f) || f.startsWith('images/'))
     .map(f => ({ path: f, text: /\.(tex|bib|sty|cls|bst|def|cfg|clo|txt)$/.test(f), dir: false })),
   extras: { version: extras.length ? 'v' + extras.length + '-' + extras.join('').length : '', files: extras },

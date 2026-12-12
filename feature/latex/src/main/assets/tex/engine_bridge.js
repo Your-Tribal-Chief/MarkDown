@@ -122,7 +122,7 @@
         extrasSent = ex.version;
       }
       var transfer = files.filter(function (f) { return f.contents instanceof Uint8Array; }).map(function (f) { return f.contents.buffer; });
-      worker.postMessage({ type: 'compile', jobId: jobId, files: files, main: m.main, maxPasses: m.maxPasses || 4 }, transfer);
+      worker.postMessage({ type: 'compile', jobId: jobId, files: files, main: m.main, maxPasses: m.maxPasses || 4, preamble: m.preamble || '' }, transfer);
     } catch (e) {
       if (current && current.jobId === jobId) current = null;
       fail(jobId, String(e && e.message || e));

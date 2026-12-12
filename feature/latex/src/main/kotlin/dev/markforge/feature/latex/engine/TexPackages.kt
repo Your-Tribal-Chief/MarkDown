@@ -53,6 +53,36 @@ class TexPackages(val root: File, private val http: Http = Http()) {
 
     class HttpError(val code: Int, url: String) : IOException("HTTP $code for $url")
 
+    /** Told how many bytes of what have been downloaded so far (for "Downloading newtx (2.1 MB)"). */
+    @Volatile var onDownload: ((what: String, bytes: Long) -> Unit)? = null
+
+    /** Mirrors fastest first, measured once per app run (a mirror far away can be very slow). */
+    @Volatile private var mirrorOrder: List<String>? = null
+
+    private fun mirrors(): List<String> {
+        mirrorOrder?.let { return it }
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(MIRRORS.size)
+        val timed = try {
+            MIRRORS.map { m ->
+                pool.submit<Long?> {
+                    runCatching {
+                        val start = System.nanoTime()
+                        http.open(m + "tlpkg/texlive.tlpdb.sha512").use { it.read(ByteArray(64)) }
+                        (System.nanoTime() - start) / 1_000_000
+                    }.getOrNull()
+                }
+            }.map { f -> runCatching { f.get(10, java.util.concurrent.TimeUnit.SECONDS) }.getOrNull() }
+        } finally {
+            pool.shutdownNow()
+        }
+        // TeX Live 2023 mirrors that answered, fastest first; then the rest in the default order.
+        val answered = MIRRORS.indices.filter { timed[it] != null }.sortedBy { timed[it]!! }.map { MIRRORS[it] }
+        val order = answered + MIRRORS.filter { it !in answered }
+        // Keep the current-TeX-Live fallback last even if it answers fastest (it doesn't match the engine).
+        val last = MIRRORS.last()
+        return (order.filter { it != last } + last).also { if (answered.isNotEmpty()) mirrorOrder = it }
+    }
+
     /** Installed packages, by name. */
     fun installed(): List<String> = installedDir.listFiles()?.map { it.name.removeSuffix(".txt") }?.sorted().orEmpty()
 
@@ -125,7 +155,7 @@ class TexPackages(val root: File, private val http: Http = Http()) {
         if (indexFile.isFile && indexFile.length() > 0) return
         root.mkdirs()
         val tmp = File(root, ".index.part")
-        tryMirrors("tlpkg/texlive.tlpdb.xz") { input ->
+        tryMirrors("tlpkg/texlive.tlpdb.xz", "the TeX Live package list") { input ->
             tmp.bufferedWriter().use { out -> buildIndex(org.tukaani.xz.XZInputStream(input).bufferedReader(), out) }
         }
         if (!tmp.renameTo(indexFile)) throw IOException("Couldn't save the TeX Live package index.")
@@ -138,7 +168,7 @@ class TexPackages(val root: File, private val http: Http = Http()) {
     fun install(pkg: String): Int {
         require(pkg.matches(Regex("[A-Za-z0-9._+-]+"))) { "Bad package name: $pkg" }
         val added = ArrayList<String>()
-        tryMirrors("archive/$pkg.tar.xz") { input ->
+        tryMirrors("archive/$pkg.tar.xz", pkg) { input ->
             added.clear()
             extractRunfiles(org.tukaani.xz.XZInputStream(input), treeDir, added)
         }
@@ -148,17 +178,35 @@ class TexPackages(val root: File, private val http: Http = Http()) {
     }
 
     /** Tries each mirror in turn (a mirror can be down or slow); throws the last error if none works. */
-    private fun tryMirrors(path: String, consume: (InputStream) -> Unit) {
+    private fun tryMirrors(path: String, what: String, consume: (InputStream) -> Unit) {
         var last: IOException? = null
-        for (mirror in MIRRORS) {
+        for (mirror in mirrors()) {
             try {
-                http.open(mirror + path).use { consume(it) }
+                http.open(mirror + path).use { consume(Counting(it, what)) }
                 return
             } catch (e: IOException) {
                 last = e
             }
         }
         throw last ?: IOException("No mirror answered for $path")
+    }
+
+    /** Reports download progress about every 256 KB. */
+    private inner class Counting(input: InputStream, private val what: String) : java.io.FilterInputStream(input) {
+        private var bytes = 0L
+        private var reported = 0L
+
+        override fun read(): Int = super.read().also { if (it >= 0) count(1) }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it > 0) count(it.toLong()) }
+
+        private fun count(n: Long) {
+            bytes += n
+            if (bytes - reported >= 256 * 1024) {
+                reported = bytes
+                onDownload?.invoke(what, bytes)
+            }
+        }
     }
 
     companion object {
@@ -249,7 +297,9 @@ class TexPackages(val root: File, private val http: Http = Http()) {
         private val FILE_NOT_FOUND = Regex("[Ff]ile `([^'`\\s]+)' not found")
         private val CANT_FIND = Regex("I can't find file `([^'`\\s]+)'")
         private val TFM = Regex("=([A-Za-z0-9_.+-]+)(?: at [0-9.]+pt| scaled \\d+)? not loadable: Metric \\(TFM\\) file")
-        private val MKTEX = Regex("(?:Running|running) mktex(?:tfm|pk|mf) ([A-Za-z0-9_.+-]+)")
+        // mktextfm/mktexmf name the font; mktexpk (a bitmap for a font whose metrics exist) is
+        // handled by fontFallback.
+        private val MKTEX = Regex("(?:Running|running) mktex(?:tfm|mf) ([A-Za-z0-9_][A-Za-z0-9_.+-]*)")
         private val TYPE1 = Regex("\\(file ([A-Za-z0-9_.+-]+\\.pf[ab])\\): cannot open Type 1 font")
         private val BST = Regex("I couldn't open style file ([A-Za-z0-9_.+-]+\\.bst)")
         // Classes that check with \IfFileExists and only warn, e.g. acmart: "You do not have the
@@ -288,13 +338,34 @@ class TexPackages(val root: File, private val http: Http = Http()) {
          * fonts on the phone, so T1-encoded Computer Modern (\\usepackage[T1]{fontenc} without
          * lmodern) needs the scalable cm-super fonts.
          */
-        fun missingPackages(log: String): List<String> {
+        fun missingPackages(@Suppress("UNUSED_PARAMETER") log: String): List<String> = emptyList()
+
+        /** TeX code that lets a failed document compile with the fonts on the phone, or null. */
+        const val LATIN_MODERN = "\\RequirePackage{lmodern}"
+
+        /**
+         * pdfTeX can't make bitmap fonts on the phone. T1-encoded Computer Modern
+         * (\\usepackage[T1]{fontenc} without lmodern, common in templates) exists only as bitmaps
+         * unless the 60 MB cm-super package is installed; Latin Modern, which is built in, is the
+         * same design in scalable form. Returns the preamble that switches to it, or null.
+         */
+        fun fontFallback(log: String): String? {
             val flat = log.replace("\r", "").replace("\n", "")
             val bitmapOnly = flat.contains("auto expansion is only possible with scalable fonts") ||
-                Regex("mktexpk[^\\n]*\\b(ec|tc)[a-z]{2}\\d{4}").containsMatchIn(log) ||
-                log.contains("cannot find Type 1 font") || log.contains("Font ec")
-            val t1ComputerModern = Regex("(?:T1|TS1)/cm(?:r|ss|tt|vtt|fib|fr|dh)/").containsMatchIn(log)
-            return if (bitmapOnly && t1ComputerModern) listOf("cm-super") else emptyList()
+                Regex("Font (?:ec|tc)[a-z]{2}\\d{4} at \\d+ not found").containsMatchIn(flat) ||
+                Regex("mktexpk [^\\n]* (?:ec|tc)[a-z]{2}\\d{4}").containsMatchIn(log)
+            val t1ComputerModern = Regex("(?:T1|TS1)/cm(?:r|ss|tt|vtt|fib|fr|dh)/").containsMatchIn(log) ||
+                Regex("\\b(?:ec|tc)[a-z]{2}\\d{4}\\b").containsMatchIn(flat)
+            return if (bitmapOnly && t1ComputerModern) LATIN_MODERN else null
+        }
+
+        /** Packages that exist only for XeLaTeX/LuaLaTeX; downloading them can't help pdfLaTeX. */
+        val XETEX_ONLY = setOf("fontspec.sty", "polyglossia.sty", "unicode-math.sty", "xecjk.sty", "xltxtra.sty", "xunicode.sty", "luacode.sty", "luatexbase.sty", "bidi.sty", "xepersian.sty")
+
+        /** Whether the document stopped because it is written for XeLaTeX or LuaLaTeX. */
+        fun needsXeOrLuaTeX(log: String): Boolean {
+            val flat = log.replace("\r", "").replace("\n", "").replace(Regex("\\([a-zA-Z@]+\\)\\s+"), " ")
+            return Regex("requires? (?:either )?(?:XeTeX|LuaTeX)|must be (?:compiled|run|processed) with (?:Xe|Lua)(?:La)?TeX|(?:XeTeX|LuaTeX) is required|only works with (?:Xe|Lua)", RegexOption.IGNORE_CASE).containsMatchIn(flat)
         }
 
         /** Extensions of files TeX Live provides (not images or bibliographies, which are the user's). */

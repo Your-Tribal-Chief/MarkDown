@@ -9,30 +9,61 @@ import dev.markforge.core.model.Severity
  * Shared by the app (LatexProjectViewModel) and the CI test that runs it against the real engine.
  */
 object PackageDownloads {
-    /** At most this many download-and-recompile rounds per compile (acmart needs about five). */
+    /** At most this many download-and-recompile rounds per compile (acmart needs four). */
     const val MAX_ROUNDS = 12
 
-    class Outcome(val result: CompileResult, val downloaded: List<String>, val problems: List<CompileError>)
+    class Outcome(
+        val result: CompileResult,
+        val downloaded: List<String>,
+        val problems: List<CompileError>,
+        /** The document's bitmap-only fonts were replaced by Latin Modern. */
+        val usedLatinModern: Boolean,
+        val rounds: Int,
+    )
+
+    val XETEX_PROBLEM = CompileError(
+        "This document is written for XeLaTeX or LuaLaTeX (fontspec, polyglossia, unicode-math)",
+        Severity.ERROR,
+        hint = "MarkForge compiles with pdfLaTeX, which can't use system fonts. For pdfLaTeX, replace fontspec/polyglossia " +
+            "with \\usepackage[T1]{fontenc} and babel (e.g. \\usepackage[english]{babel}); Bangla text needs XeLaTeX and can't be compiled on the phone yet.",
+    )
 
     /**
-     * Compiles with [compile]; while it fails because of files a TeX Live package provides,
-     * installs those packages and compiles again. [progress] gets short status lines.
+     * Compiles with [compile] (given the preamble to use); while it fails because of files a TeX
+     * Live package provides, installs those packages and compiles again. [progress] gets short
+     * status lines.
      */
-    inline fun compile(packages: TexPackages, progress: (String) -> Unit, compile: () -> CompileResult): Outcome {
-        var result = compile()
+    inline fun compile(packages: TexPackages, progress: (String) -> Unit, compile: (preamble: String) -> CompileResult): Outcome {
+        var preamble = ""
+        var result = compile(preamble)
         val tried = HashSet<String>()
         val problems = ArrayList<CompileError>()
         val fetched = ArrayList<String>()
         var rounds = 0
         while (!result.success && !result.stopped && rounds < MAX_ROUNDS) {
+            if (TexPackages.needsXeOrLuaTeX(result.log)) {
+                problems += XETEX_PROBLEM
+                break
+            }
             val missing = TexPackages.missingFiles(result.log).filter { it !in tried }
-            // Guessed packages (cm-super) only when no named file explains the failure: once the
-            // named ones are installed (e.g. acmart's fonts) the guess is often not needed.
-            val direct = if (missing.isNotEmpty()) emptyList() else TexPackages.missingPackages(result.log).filter { "pkg:$it" !in tried && it !in packages.installed() }
-            if (missing.isEmpty() && direct.isEmpty()) break
+            if (missing.any { it.lowercase() in TexPackages.XETEX_ONLY }) {
+                problems += XETEX_PROBLEM
+                break
+            }
+            if (missing.isEmpty()) {
+                // Nothing to download: maybe the fonts only exist as bitmaps here.
+                val fallback = TexPackages.fontFallback(result.log)
+                if (fallback != null && preamble.isEmpty()) {
+                    preamble = fallback
+                    rounds++
+                    progress("Using Latin Modern for the document's fonts")
+                    result = compile(preamble)
+                    continue
+                }
+                break
+            }
             tried += missing
-            tried += direct.map { "pkg:$it" }
-            val toInstall = LinkedHashSet<String>(direct)
+            val toInstall = LinkedHashSet<String>()
             var offline = false
             for (file in missing) {
                 progress("Looking up $file in TeX Live")
@@ -75,8 +106,9 @@ object PackageDownloads {
             if (installedNow == 0) break
             rounds++
             progress("Compiling again with ${fetched.joinToString()}")
-            result = compile()
+            result = compile(preamble)
         }
-        return Outcome(result, fetched, problems)
+        if (!result.success && !result.stopped && problems.none { it === XETEX_PROBLEM } && TexPackages.needsXeOrLuaTeX(result.log)) problems += XETEX_PROBLEM
+        return Outcome(result, fetched, problems, preamble.isNotEmpty() && result.success, rounds)
     }
 }

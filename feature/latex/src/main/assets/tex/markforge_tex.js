@@ -169,13 +169,14 @@
     // resolver can't see inside it: load every bundled data package then.
     var usesExtra = entries.some(function (e) { return e[1].used && extraProvides.has(String(e[0]).toLowerCase()); });
     if (unresolved.length > 0 || usesExtra || opts.allPackages) used = all;
-    var result = await this.runPasses(files, mainTex, used, maxPasses);
+    var preamble = opts.preamble || '';
+    var result = await this.runPasses(files, mainTex, used, maxPasses, preamble);
     // The quick resolver only reads \usepackage lines; a class or \input'd file it missed shows up
     // as "File `x' not found". Retry once with every bundled data package before giving up.
     if (!result.pdf && NOT_FOUND.test(result.log) && used.length < all.length) {
       this.print('retrying with all TeX Live data packages: ' + (NOT_FOUND.exec(result.log) || [])[1]);
       used = all;
-      result = await this.runPasses(files, mainTex, used, maxPasses);
+      result = await this.runPasses(files, mainTex, used, maxPasses, preamble);
     }
     // A large document hit one of TeX's capacities: restart the engine with larger limits.
     while (!result.pdf && CAPACITY.test(result.log) && this.tier < LIMIT_TIERS.length - 1) {
@@ -184,7 +185,7 @@
       this.print('large document: more TeX memory (tier ' + this.tier + ', ' + what + ')');
       this.setLimits(this.tier);
       p.Module = p.reload_module(p.env, p.project_dir, used, false);
-      result = await this.runPasses(files, mainTex, used, maxPasses);
+      result = await this.runPasses(files, mainTex, used, maxPasses, preamble);
     }
     result.limitsTier = this.tier;
     result.millis = Date.now() - started;
@@ -198,7 +199,11 @@
     if (LIMIT_TIERS[tier]) Object.assign(env, LIMIT_TIERS[tier]);
   };
 
-  MarkForgeTex.prototype.runPasses = async function (files, mainTex, used, maxPasses) {
+  /**
+   * [preamble]: TeX code run before the main file (e.g. "\\RequirePackage{lmodern}" when the
+   * document's fonts exist only as bitmaps), as "pdflatex -jobname=main '<preamble>\\input{main.tex}'".
+   */
+  MarkForgeTex.prototype.runPasses = async function (files, mainTex, used, maxPasses, preamble) {
     var p = this.pipeline;
     p.Module = p.reload_module_if_needed(p.Module == null, p.env, p.project_dir, used);
     var Module = await p.Module;
@@ -230,7 +235,8 @@
       return r;
     };
     var pdflatex = ['pdflatex', '--no-shell-escape', '--interaction=nonstopmode', '--halt-on-error',
-      '--file-line-error', '--output-format=pdf', '--fmt', p.fmt.pdftex, texName];
+      '--file-line-error', '--output-format=pdf', '--fmt', p.fmt.pdftex]
+      .concat(preamble ? ['--jobname=' + stem, preamble + '\\input{' + texName + '}'] : [texName]);
 
     var wantBib = files.some(function (f) { return /\.(tex|ltx)$/.test(f.path) && typeof f.contents === 'string' && CITES.test(f.contents); });
     var passes = 0, bibtexRan = false, exitCode = 0, log = '', fullLog = [];
