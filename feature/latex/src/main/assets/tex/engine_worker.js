@@ -40,19 +40,48 @@ self.fetch = function (input) {
 // engine reload (more packages, more memory) reuses them instead of fetching, decompressing and
 // holding a second copy. The package loaders (trim_bundle.py) call this.
 var buffers = {};
-function fetchBuffer(input) {
-  var url = new URL(input, BASE).href;
+// One package at a time: six large packages decompressed and held at once can exhaust a phone's
+// memory or stall the WebView; one after the other takes about as long on a phone's few cores.
+var queue = Promise.resolve();
+var PACKAGE_TIMEOUT_MS = 180000;
+function fetchBufferOnce(url) {
   return new Promise(function (resolve, reject) {
     var id = ++nextFetch;
-    fetches[id] = { raw: true, resolve: resolve, reject: function (e) { say('fetch failed: ' + url + ': ' + (e && e.message || e)); reject(e); } };
+    var timer = setTimeout(function () {
+      if (!fetches[id]) return;
+      delete fetches[id];
+      reject(new Error('timed out reading ' + url));
+    }, PACKAGE_TIMEOUT_MS);
+    fetches[id] = {
+      raw: true,
+      resolve: function (b) { clearTimeout(timer); resolve(b); },
+      reject: function (e) { clearTimeout(timer); reject(e); },
+    };
     postMessage({ type: 'fetch', id: id, url: url });
+  });
+}
+function fetchBuffer(url) {
+  var name = url.split('/').pop();
+  var started = Date.now();
+  say('loading ' + name);
+  return fetchBufferOnce(url).catch(function (e) {
+    say('retrying ' + name + ' after: ' + (e && e.message || e));
+    return fetchBufferOnce(url);
+  }).then(function (b) {
+    say('loaded ' + name + ' (' + Math.round(b.byteLength / 1e6) + ' MB, ' + (Date.now() - started) + ' ms)');
+    return b;
+  }, function (e) {
+    say('fetch failed: ' + url + ': ' + (e && e.message || e));
+    throw e;
   });
 }
 self.mfFetchBuffer = function (input) {
   var url = new URL(input, BASE).href;
   if (!buffers[url]) {
-    buffers[url] = fetchBuffer(url);
-    buffers[url].catch(function () { delete buffers[url]; });
+    var p = queue.then(function () { return fetchBuffer(url); });
+    queue = p.catch(function () {});
+    buffers[url] = p;
+    p.catch(function () { delete buffers[url]; });
   }
   return buffers[url];
 };

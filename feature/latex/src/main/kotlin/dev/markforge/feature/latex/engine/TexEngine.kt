@@ -74,7 +74,8 @@ class TexEngine(private val appContext: Context, val packages: TexPackages) {
         // keep it out of the short diagnostics buffer so it can't push out the real cause.
         if (line.contains("still waiting on run dependencies") || line.contains("stderr: dependency:") || line.contains("(end of list)")) {
             android.util.Log.d(TAG, line)
-            return
+            // Keep each distinct "dependency: …" once: it names the package that is stuck.
+            if (!line.contains("dependency:") || synchronized(recent) { recent.any { it == line.take(300) } }) return
         }
         android.util.Log.i(TAG, line)
         synchronized(recent) {
