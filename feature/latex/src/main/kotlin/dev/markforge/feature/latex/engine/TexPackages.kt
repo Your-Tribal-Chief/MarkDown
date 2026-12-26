@@ -17,9 +17,18 @@ import java.net.HttpURLConnection
  * bundled file always wins over a downloaded one.
  *
  * Which package provides a file ("acmart.cls" -> acmart, "LinLibertineT-tlf-t1.tfm" -> libertine)
- * comes from TeX Live's package database, downloaded once and reduced to an index of file names.
+ * comes from an index of file names made from TeX Live 2023's final package database. The index
+ * ships with the app; without it, the database is downloaded once and reduced to the same index.
  */
-class TexPackages(val root: File, private val http: Http = Http()) {
+class TexPackages(
+    val root: File,
+    private val http: Http = Http(),
+    /** The file index that ships with the app (xz), so looking a file up needs no download. */
+    private val shippedIndex: () -> InputStream? = { null },
+    /** Names of the files the app's own TeX Live set has: never downloaded. */
+    bundledNames: () -> Set<String> = { emptySet() },
+) {
+    val bundled: Set<String> by lazy(bundledNames)
     val treeDir: File get() = File(root, "texmf-dist")
     private val indexFile get() = File(root, "index-tl2023.tsv")
     private val installedDir get() = File(root, "installed")
@@ -86,8 +95,22 @@ class TexPackages(val root: File, private val http: Http = Http()) {
     /** Installed packages, by name. */
     fun installed(): List<String> = installedDir.listFiles()?.map { it.name.removeSuffix(".txt") }?.sorted().orEmpty()
 
-    /** Files of the extra tree, relative to [treeDir] (what the engine mounts). */
+    /**
+     * The packages the project being compiled uses; null for all. Only these are handed to the
+     * engine: it holds them in memory, and everything ever downloaded (hundreds of MB after a few
+     * templates) would exhaust a phone's.
+     */
+    @Volatile var active: Set<String>? = null
+
+    /** Files of the [active] packages, relative to [treeDir] (what the engine mounts). */
     fun files(): List<String> {
+        val names = active ?: return allFiles()
+        return names.flatMapTo(java.util.TreeSet()) { filesOf(it) }.filter { File(treeDir, it).isFile }
+    }
+
+    private fun filesOf(pkg: String): List<String> = File(installedDir, "$pkg.txt").takeIf { it.isFile }?.readLines()?.filter { it.isNotBlank() }.orEmpty()
+
+    private fun allFiles(): List<String> {
         val base = treeDir
         if (!base.isDirectory) return emptyList()
         return base.walkTopDown().filter { it.isFile && !it.name.endsWith(".part") }.map { it.relativeTo(base).invariantSeparatorsPath }.sorted().toList()
@@ -127,9 +150,9 @@ class TexPackages(val root: File, private val http: Http = Http()) {
         })
     }
 
-    /** Changes whenever packages are added or removed (lets the engine skip re-sending them). */
+    /** Changes whenever the set of [active] packages does (lets the engine skip re-sending them). */
     fun version(): String {
-        val names = installed()
+        val names = installed().filter { active?.contains(it) ?: true }
         return if (names.isEmpty()) "" else names.joinToString(",").hashCode().toUInt().toString(16) + "-" + names.size
     }
 
@@ -142,19 +165,40 @@ class TexPackages(val root: File, private val http: Http = Http()) {
     }
 
     /** The TeX Live package that provides [fileName], or null if TeX Live has no such file. */
-    fun packageFor(fileName: String): String? {
+    fun packageFor(fileName: String): String? = packagesFor(listOf(fileName))[fileName]
+
+    /** The TeX Live package of each of [fileNames] that TeX Live has. */
+    fun packagesFor(fileNames: Collection<String>): Map<String, String> {
+        if (fileNames.isEmpty()) return emptyMap()
         ensureIndex()
-        val key = fileName.substringAfterLast('/') + "\t"
+        val wanted = fileNames.groupBy { it.substringAfterLast('/') }
+        val providers = HashMap<String, MutableList<String>>()
         indexFile.bufferedReader().useLines { lines ->
-            for (line in lines) if (line.startsWith(key)) return line.substringAfter('\t')
+            for (line in lines) {
+                val tab = line.indexOf('\t')
+                if (tab > 0) line.substring(0, tab).let { if (it in wanted) providers.getOrPut(it) { ArrayList() }.add(line.substring(tab + 1)) }
+            }
         }
-        return null
+        val installed = installed().toSet()
+        val out = LinkedHashMap<String, String>()
+        for ((base, names) in wanted) {
+            val candidates = providers[base] ?: continue
+            // Several packages can carry a file name: the package called like the file, then one that
+            // is already on the phone, then the first.
+            val pick = candidates.firstOrNull { it == base.substringBeforeLast('.') } ?: candidates.firstOrNull { it in installed } ?: candidates.first()
+            names.forEach { out[it] = pick }
+        }
+        return out
     }
 
     private fun ensureIndex() {
         if (indexFile.isFile && indexFile.length() > 0) return
         root.mkdirs()
         val tmp = File(root, ".index.part")
+        val shipped = runCatching {
+            shippedIndex()?.use { raw -> tmp.outputStream().use { out -> org.tukaani.xz.XZInputStream(raw).copyTo(out) } } != null
+        }.getOrDefault(false)
+        if (shipped && tmp.length() > 0 && tmp.renameTo(indexFile)) return
         tryMirrors("tlpkg/texlive.tlpdb.xz", "the TeX Live package list") { input ->
             tmp.bufferedWriter().use { out -> buildIndex(org.tukaani.xz.XZInputStream(input).bufferedReader(), out) }
         }
@@ -166,15 +210,106 @@ class TexPackages(val root: File, private val http: Http = Http()) {
      * were added. Files the tree already has are kept.
      */
     fun install(pkg: String): Int {
-        require(pkg.matches(Regex("[A-Za-z0-9._+-]+"))) { "Bad package name: $pkg" }
+        require(pkg.matches(PACKAGE_NAME)) { "Bad package name: $pkg" }
         val added = ArrayList<String>()
         tryMirrors("archive/$pkg.tar.xz", pkg) { input ->
             added.clear()
             extractRunfiles(org.tukaani.xz.XZInputStream(input), treeDir, added)
         }
-        installedDir.mkdirs()
-        File(installedDir, "$pkg.txt").writeText(added.joinToString("\n"))
+        markInstalled(pkg, added)
         return added.size
+    }
+
+    /**
+     * Installs [pkgs], several at a time (most are small: the wait is the connection, not the size).
+     * Returns the ones that failed, with the reason.
+     */
+    fun installAll(pkgs: Collection<String>, onDone: (pkg: String, done: Int, total: Int) -> Unit = { _, _, _ -> }): Map<String, Exception> {
+        if (pkgs.isEmpty()) return emptyMap()
+        mirrors() // measured once, before the downloads compete for the connection
+        val failed = java.util.concurrent.ConcurrentHashMap<String, Exception>()
+        val done = java.util.concurrent.atomic.AtomicInteger()
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(minOf(PARALLEL_DOWNLOADS, pkgs.size))
+        try {
+            pkgs.map { pkg ->
+                pool.submit {
+                    try {
+                        install(pkg)
+                    } catch (e: Exception) {
+                        failed[pkg] = e
+                    }
+                    onDone(pkg, done.incrementAndGet(), pkgs.size)
+                }
+            }.forEach { it.get() }
+        } finally {
+            pool.shutdownNow()
+        }
+        return failed
+    }
+
+    /**
+     * Installs what [sources] (the project's LaTeX files) will ask TeX for and neither the project
+     * ([own] file names) nor the app has, and what those packages ask for in turn. Files TeX Live
+     * doesn't have are left for TeX to report.
+     */
+    fun installRequested(sources: Sequence<String>, own: Set<String>, progress: (String) -> Unit): Requested {
+        val seen = HashSet<String>()
+        val installed = ArrayList<String>()
+        val failed = LinkedHashMap<String, Exception>()
+        val needed = LinkedHashSet<String>()
+        var wanted: Set<String> = sources.flatMapTo(LinkedHashSet()) { TexDependencies.requested(it) }
+        while (wanted.isNotEmpty()) {
+            val open = wanted.filter { seen.add(it) && it !in own && it !in bundled && it.lowercase() !in XETEX_ONLY }
+            if (open.isEmpty()) break
+            var tree = byName()
+            val missing = packagesFor(open.filter { it !in tree }).values.toCollection(LinkedHashSet())
+            val have = installed().toSet()
+            val toInstall = missing.filter { it !in have && it !in failed }
+            if (toInstall.isNotEmpty()) {
+                progress(downloading(toInstall))
+                failed += installAll(toInstall) { pkg, done, total -> if (total > 1) progress("Downloaded $pkg ($done of $total packages)") }
+                installed += toInstall.filter { it !in failed }
+                tree = byName()
+            }
+            val owners = owners()
+            open.forEach { name -> owners[name]?.let { needed += it } }
+            wanted = open.mapNotNull { tree[it] }.filter { it.length() < 2_000_000 }
+                .flatMapTo(LinkedHashSet()) { TexDependencies.requested(it.readText(Charsets.ISO_8859_1), fromPackage = true) }
+        }
+        return Requested(needed, installed, failed)
+    }
+
+    /** [needed]: every package the project uses; [installed]: those downloaded just now; [failed]: those that couldn't be. */
+    class Requested(val needed: Set<String>, val installed: List<String>, val failed: Map<String, Exception>)
+
+    /** File name -> the installed package it came with. */
+    fun owners(): Map<String, String> {
+        val out = HashMap<String, String>()
+        for (pkg in installed()) for (f in filesOf(pkg)) out.putIfAbsent(f.substringAfterLast('/'), pkg)
+        return out
+    }
+
+    private fun byName(): Map<String, File> = allFiles().associate { it.substringAfterLast('/') to File(treeDir, it) }
+
+    /**
+     * Installs [pkg] from the current TeX Live, for packages newer than the 2023 release. False if
+     * there is no such package (or no connection).
+     */
+    fun installNewer(pkg: String): Boolean {
+        if (!pkg.matches(PACKAGE_NAME)) return false
+        return try {
+            val added = ArrayList<String>()
+            http.open(MIRRORS.last() + "archive/$pkg.tar.xz").use { extractRunfiles(org.tukaani.xz.XZInputStream(Counting(it, pkg)), treeDir, added) }
+            if (added.isNotEmpty()) markInstalled(pkg, added)
+            added.isNotEmpty()
+        } catch (e: IOException) {
+            false
+        }
+    }
+
+    private fun markInstalled(pkg: String, files: List<String>) {
+        installedDir.mkdirs()
+        File(installedDir, "$pkg.txt").writeText(files.joinToString("\n"))
     }
 
     /** Tries each mirror in turn (a mirror can be down or slow); throws the last error if none works. */
@@ -185,6 +320,7 @@ class TexPackages(val root: File, private val http: Http = Http()) {
                 http.open(mirror + path).use { consume(Counting(it, what)) }
                 return
             } catch (e: IOException) {
+                if (Thread.currentThread().isInterrupted) throw e
                 last = e
             }
         }
@@ -222,6 +358,15 @@ class TexPackages(val root: File, private val http: Http = Http()) {
         private val KEEP_PREFIXES = listOf("tex/", "fonts/tfm/", "fonts/type1/", "fonts/vf/", "fonts/enc/", "fonts/map/", "bibtex/bst/", "bibtex/csf/", "bibtex/bib/")
         private val DROP_PREFIXES = listOf("tex/luatex/", "tex/lualatex/", "tex/xetex/", "tex/xelatex/", "tex/context/", "tex/optex/", "fonts/map/dvipdfmx/", "fonts/map/luatex/")
         private val DROP_EXTENSIONS = setOf("lua", "luc", "otf", "ttf", "ttc", "afm", "mf", "dtx", "ins", "py", "pl", "log", "pdf~")
+
+        const val PARALLEL_DOWNLOADS = 4
+        private val PACKAGE_NAME = Regex("[A-Za-z0-9._+-]+")
+
+        /** File names in pgf.index.json ([["tex/generic/pgf/pgf.sty", offset, size], …]). */
+        fun pgfNames(json: String): Set<String> = Regex("\\[\"([^\"]+)\"").findAll(json).mapTo(HashSet()) { it.groupValues[1].substringAfterLast('/') }
+
+        fun downloading(pkgs: Collection<String>): String =
+            if (pkgs.size == 1) "Downloading the ${pkgs.first()} package" else "Downloading ${pkgs.size} packages: ${pkgs.take(4).joinToString()}${if (pkgs.size > 4) ", …" else ""}"
 
         /** Per package; a font family archive is far below this. */
         const val MAX_PACKAGE_BYTES = 200L * 1024 * 1024
@@ -282,9 +427,13 @@ class TexPackages(val root: File, private val http: Http = Http()) {
                 if (total > MAX_PACKAGE_BYTES) throw IOException("Package is larger than ${MAX_PACKAGE_BYTES / (1024 * 1024)} MB")
                 val target = File(dest, rel)
                 if (!target.canonicalPath.startsWith(dest.canonicalPath + File.separator)) return@forEach
-                if (target.exists()) return@forEach
+                if (target.exists()) {
+                    added += rel // shared with another package
+                    return@forEach
+                }
                 target.parentFile?.mkdirs()
-                val tmp = File(target.parentFile, target.name + ".part")
+                // Two packages being unpacked at once can hold the same file.
+                val tmp = File(target.parentFile, target.name + "." + Thread.currentThread().id + ".part")
                 tmp.outputStream().use { data.copyTo(it) }
                 if (!tmp.renameTo(target)) {
                     tmp.delete()
@@ -299,6 +448,8 @@ class TexPackages(val root: File, private val http: Http = Http()) {
         private val TFM = Regex("=([A-Za-z0-9_.+-]+)(?: at [0-9.]+pt| scaled \\d+)? not loadable: Metric \\(TFM\\) file")
         // mktextfm/mktexmf name the font; mktexpk (a bitmap for a font whose metrics exist) is
         // handled by fontFallback.
+        /** pdfTeX knows the font's metrics but found no scalable font, and can't make a bitmap here. */
+        private val FONT_FILE = Regex("Font ([A-Za-z0-9_.+-]+) at \\d+ not found")
         private val MKTEX = Regex("(?:Running|running) mktex(?:tfm|mf) ([A-Za-z0-9_][A-Za-z0-9_.+-]*)")
         private val TYPE1 = Regex("\\(file ([A-Za-z0-9_.+-]+\\.pf[ab])\\): cannot open Type 1 font")
         private val BST = Regex("I couldn't open style file ([A-Za-z0-9_.+-]+\\.bst)")
@@ -333,12 +484,11 @@ class TexPackages(val root: File, private val http: Http = Http()) {
             return stack.lastOrNull() == true
         }
 
-        /**
-         * Packages a failed compile needs that no file name points to. pdfTeX can't make bitmap
-         * fonts on the phone, so T1-encoded Computer Modern (\\usepackage[T1]{fontenc} without
-         * lmodern) needs the scalable cm-super fonts.
-         */
-        fun missingPackages(@Suppress("UNUSED_PARAMETER") log: String): List<String> = emptyList()
+        /** Fonts pdfTeX has the metrics of but no glyphs for ("Font t1xtt at 720 not found"). */
+        fun fontsWithoutGlyphs(log: String): List<String> =
+            FONT_FILE.findAll(log).map { it.groupValues[1] }.filter { !COMPUTER_MODERN_T1.matches(it) }.distinct().toList()
+
+        private val COMPUTER_MODERN_T1 = Regex("(?:ec|tc)[a-z]{2}\\d{4}")
 
         /** TeX code that lets a failed document compile with the fonts on the phone, or null. */
         const val LATIN_MODERN = "\\RequirePackage{lmodern}"
@@ -365,7 +515,7 @@ class TexPackages(val root: File, private val http: Http = Http()) {
         /** Whether the document stopped because it is written for XeLaTeX or LuaLaTeX. */
         fun needsXeOrLuaTeX(log: String): Boolean {
             val flat = log.replace("\r", "").replace("\n", "").replace(Regex("\\([a-zA-Z@]+\\)\\s+"), " ")
-            return Regex("requires? (?:either )?(?:XeTeX|LuaTeX)|must be (?:compiled|run|processed) with (?:Xe|Lua)(?:La)?TeX|(?:XeTeX|LuaTeX) is required|only works with (?:Xe|Lua)", RegexOption.IGNORE_CASE).containsMatchIn(flat)
+            return Regex("(?:requires?|needs?) (?:either )?(?:Xe|Lua)(?:La)?TeX|must (?:be (?:compiled|run|processed|used) with|use) (?:Xe|Lua)(?:La)?TeX|(?:Xe|Lua)(?:La)?TeX is required|only works with (?:Xe|Lua)", RegexOption.IGNORE_CASE).containsMatchIn(flat)
         }
 
         /** Extensions of files TeX Live provides (not images or bibliographies, which are the user's). */

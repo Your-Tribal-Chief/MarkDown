@@ -77,8 +77,11 @@ const cases = [
     flat: true,
     check: r => r.head === '%PDF-' && r.errors.length === 0,
   })),
-  { name: 'broken (must fail with line)', fx: [['broken.tex']], main: 'broken.tex',
-    check: r => r.head === null && r.errors.some(e => e.includes('broken.tex:4:')) },
+  // Like Overleaf: an error doesn't cost the PDF, and is reported with its line.
+  { name: 'broken (PDF anyway, error with line)', fx: [['broken.tex']], main: 'broken.tex',
+    check: r => r.head === '%PDF-' && r.errors.some(e => e.includes('broken.tex:4:')) },
+  { name: 'hard (byte order mark, glossary, index, minted, Courier and other /texmf fonts, a missing image)', fx: [['hard.tex'], ['refs.bib']], main: 'hard.tex',
+    check: r => r.head === '%PDF-' && r.bibtex && r.passes >= 2 && r.errors.length === 1 && r.errors[0].includes('nope.png') },
 ];
 let failed = 0;
 for (const c of cases) {

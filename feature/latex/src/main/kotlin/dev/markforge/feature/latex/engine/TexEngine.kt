@@ -184,7 +184,7 @@ class TexEngine(private val appContext: Context, val packages: TexPackages) {
     }
 
     /** Compiles [mainFile] in [dir]; writes <main>.pdf and <main>.log next to it on success. */
-    suspend fun compile(dir: File, entries: List<CompileManifest.Entry>, mainFile: String, maxPasses: Int = 4, preamble: String = ""): CompileResult = mutex.withLock {
+    suspend fun compile(dir: File, entries: List<CompileManifest.Entry>, mainFile: String, maxPasses: Int = 5, preamble: String = "", stopOnMissing: Boolean = false): CompileResult = mutex.withLock {
         val started = System.currentTimeMillis()
         // Starting the engine (loading TeX Live into memory) takes a while on slow phones.
         withTimeoutOrNull(10 * 60_000L) { status.first { it is EngineStatus.Ready || it is EngineStatus.Failed || it is EngineStatus.Idle } }
@@ -200,7 +200,7 @@ class TexEngine(private val appContext: Context, val packages: TexPackages) {
         projectDir = dir.canonicalFile
         pending = job
         _progress.value = "Compiling"
-        val manifest = CompileManifest.toJson(entries, mainFile, maxPasses, packages.files(), packages.version(), preamble)
+        val manifest = CompileManifest.toJson(entries, mainFile, maxPasses, packages.files(), packages.version(), preamble, stopOnMissing)
         withContext(Dispatchers.Main) {
             webView?.evaluateJavascript("mfCompile(${job.id}, ${Json.encodeToString(String.serializer(), manifest)})", null)
                 ?: job.done.complete("""{"exitCode":-1,"error":"The TeX engine isn't running."}""")
@@ -226,7 +226,8 @@ class TexEngine(private val appContext: Context, val packages: TexPackages) {
         val stopped = o["stopped"]?.jsonPrimitive?.content == "true"
         val tier = o["limitsTier"]?.jsonPrimitive?.intOrNull ?: 0
         if (tier > 0) note("compiled with larger TeX memory (tier $tier)")
-        val ok = exit == 0 && pdfBytes > 0 && job.partFile.length() == pdfBytes
+        if (exit != 0 && pdfBytes > 0) note("PDF made despite errors in the document")
+        val ok = pdfBytes > 0 && job.partFile.length() == pdfBytes
         if (ok) {
             pdf.delete()
             if (!job.partFile.renameTo(pdf)) job.partFile.copyTo(pdf, overwrite = true).also { job.partFile.delete() }
@@ -245,6 +246,7 @@ class TexEngine(private val appContext: Context, val packages: TexPackages) {
             passes = o["passes"]?.jsonPrimitive?.intOrNull ?: 0,
             durationMs = System.currentTimeMillis() - started,
             stopped = stopped,
+            partial = o["stoppedOnMissing"]?.jsonPrimitive?.content == "true",
         )
     }
 

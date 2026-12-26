@@ -1,0 +1,29 @@
+﻿\documentclass[11pt]{article}
+\usepackage[newfloat]{minted}
+\usepackage{graphicx,courier,helvet,mathpazo,marvosym,stmaryrd,eurosym,esint}
+\usepackage{glossaries}\makeglossaries
+\usepackage{makeidx}\makeindex
+\setminted{linenos,fontsize=\small,breaklines,style=friendly}
+\newacronym{ml}{ML}{Machine Learning}
+\begin{document}
+\tableofcontents
+\section{Fonts}
+{\ttfamily courier} {\sffamily helvetica} \Letter\ $\llbracket x\rrbracket$ $\oiint$ \EUR{5}
+\gls{ml}\index{word} \cite{knuth}
+\includegraphics{nope.png}
+\begin{minted}[frame=lines]{python}
+def f(x):  # comment %
+    return x**2
+\end{minted}
+Inline \mintinline{python}{x = 1}.
+\begin{listing}
+\begin{minted}{c}
+int main(){return 0;}
+\end{minted}
+\caption{C}
+\end{listing}
+\bibliographystyle{plain}
+\bibliography{refs}
+\printglossaries
+\printindex
+\end{document}

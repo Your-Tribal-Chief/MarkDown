@@ -26,7 +26,7 @@ class TexLogParserTest {
         assertEquals("File `doesnotexist.sty' not found", e.message)
         assertEquals(3, e.line)
         assertEquals("main.tex", e.file)
-        assertTrue(e.hint!!.contains("isn't in the offline TeX bundle"))
+        assertTrue(e.hint!!.contains("isn't in the app or in TeX Live"))
     }
 
     @Test fun missingDollar() {

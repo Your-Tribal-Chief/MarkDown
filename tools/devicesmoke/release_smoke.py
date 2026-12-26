@@ -109,6 +109,36 @@ shot("02_latex_compiled")
 adb("shell", "input", "keyevent", "KEYCODE_BACK")
 time.sleep(1)
 
+step("LaTeX: import a report as .zip, download its packages from TeX Live, compile")
+import shutil
+import tempfile
+here = os.path.dirname(os.path.abspath(__file__))
+zip_path = shutil.make_archive(os.path.join(tempfile.mkdtemp(), "capstone-report"), "zip", here, "capstone-report")
+adb("push", zip_path, "/sdcard/Download/capstone-report.zip")
+adb("shell", "content", "call", "--uri", "content://media", "--method", "scan_volume", "--arg", "external_primary", check=False)
+tap("Import .zip", 30)
+time.sleep(4)
+if not find("capstone-report.zip"):
+    # The system picker opened on "Recent": go to Downloads.
+    shot("02b_picker")
+    tap("Show roots", 20)
+    tap("Downloads", 20)
+tap("capstone-report.zip", 30)
+wait_for("Compile", 300, enabled=True)
+started = time.time()
+tap("Compile", enabled=True)
+wait_for("PDF ready", 1200, exact=False)
+print(f"[release-smoke] capstone report: PDF after {time.time() - started:.0f} s", flush=True)
+engine = adb("logcat", "-d", "-s", "MarkForgeTex:I", check=False)
+print("\n".join(l for l in engine.splitlines() if re.search(r"pass \d|bibtex|PDF made|renderer gone|failed", l)), flush=True)
+time.sleep(6)
+shot("02c_capstone_pdf")
+if not find("1 error in the document", exact=False):
+    shot("02d_capstone_messages")
+    raise SystemExit("Expected only the missing signature image as an error")
+adb("shell", "input", "keyevent", "KEYCODE_BACK")
+time.sleep(1)
+
 step("Quick Paste via share intent, preview with math")
 text = "Release check. Whitney: \\kappa(G) \\le \\delta(G)"
 adb("shell", f"am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT '{text}' -n {PKG}/.MainActivity")

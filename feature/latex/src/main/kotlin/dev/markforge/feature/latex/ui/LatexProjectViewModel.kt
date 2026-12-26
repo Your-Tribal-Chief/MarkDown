@@ -23,6 +23,7 @@ import dev.markforge.feature.latex.engine.TexEngine
 import dev.markforge.feature.latex.project.CompileManifest
 import dev.markforge.feature.latex.project.GraphicsPath
 import dev.markforge.feature.latex.project.LatexProjectStore
+import dev.markforge.feature.latex.project.ProjectSources
 import dev.markforge.feature.latex.project.ZipSupport
 import dev.markforge.feature.latex.engine.PackageDownloads
 import kotlinx.coroutines.Dispatchers
@@ -177,6 +178,8 @@ class LatexProjectViewModel(
                     pdfPath = result.pdfPath ?: it.pdfPath,
                     pdfVersion = if (result.success) System.currentTimeMillis() else it.pdfVersion,
                     message = when {
+                        result.success && result.errors.isNotEmpty() ->
+                            "PDF made, but the document has ${result.errors.size} ${if (result.errors.size == 1) "error" else "errors"}. Tap the bar below to see them."
                         result.success -> "Compiled in %s (%d %s)".format(formatDuration(result.durationMs), result.passes, if (result.passes == 1) "pass" else "passes") +
                             (if (lastFetched.isNotEmpty()) ". Downloaded from TeX Live and kept for offline use: ${lastFetched.joinToString()}" else "") +
                             if (usedLatinModern) ". Used Latin Modern for fonts that exist here only as bitmaps (looks the same as Computer Modern)" else ""
@@ -190,28 +193,44 @@ class LatexProjectViewModel(
     }
 
     /**
-     * Compiles; when TeX stops because a file is missing (a class like acmart.cls, a package, a
-     * font) and that file belongs to a TeX Live package, downloads the package and compiles again,
-     * until the document compiles or nothing more can be fetched. Downloaded packages stay on the
-     * phone for every project.
+     * Downloads the TeX Live packages the project needs and compiles it ([PackageDownloads]).
+     * Downloaded packages stay on the phone for every project.
      */
     private suspend fun compileFetchingPackages(p: LatexProject, dir: File): CompileResult = withContext(Dispatchers.IO) {
-        suspend fun once(preamble: String = "") = engine.compile(dir, CompileManifest.entries(store.tree(p), p.mainFile), p.mainFile, preamble = preamble)
+        if (!File(dir, p.mainFile).isFile) {
+            val message = "This project has no .tex file to compile"
+            return@withContext CompileResult(
+                success = false, pdfPath = null, log = message, passes = 0, durationMs = 0,
+                diagnostics = listOf(CompileError(message, dev.markforge.core.model.Severity.ERROR, hint = "Add your main .tex file, or import the .zip that holds it.")),
+            )
+        }
+        suspend fun once(preamble: String = "", stopOnMissing: Boolean = false) =
+            engine.compile(dir, CompileManifest.entries(store.tree(p), p.mainFile), p.mainFile, preamble = preamble, stopOnMissing = stopOnMissing)
         if (!LatexSettings.autoDownload(appContext)) {
             lastFetched = emptyList()
+            engine.packages.active = null
             return@withContext once()
         }
         // Show how far a download is ("Downloading newtx: 2.3 MB"), so a slow connection doesn't look stuck.
+        val started = System.currentTimeMillis()
         engine.packages.onDownload = { what, bytes -> _state.update { it.copy(fetching = "Downloading %s: %.1f MB".format(what, bytes / 1e6)) } }
         val outcome = try {
-            PackageDownloads.compile(engine.packages, progress = { line -> _state.update { it.copy(fetching = line) } }) { preamble -> once(preamble) }
+            PackageDownloads.compile(
+                engine.packages,
+                sources = ProjectSources.texts(dir),
+                own = ProjectSources.names(dir),
+                known = ProjectSources.knownPackages(dir),
+                progress = { line -> _state.update { it.copy(fetching = line) } },
+            ) { preamble, stopOnMissing -> once(preamble, stopOnMissing) }
         } finally {
             engine.packages.onDownload = null
         }
         usedLatinModern = outcome.usedLatinModern
         _state.update { it.copy(fetching = null) }
         lastFetched = outcome.downloaded
-        val result = outcome.result
+        if (outcome.result.success) ProjectSources.rememberPackages(dir, outcome.packages)
+        // The time and passes the user waited for, not only the last round's.
+        val result = outcome.result.copy(durationMs = System.currentTimeMillis() - started)
         if (outcome.problems.isEmpty()) result else result.copy(diagnostics = outcome.problems + result.diagnostics)
     }
 

@@ -380,6 +380,40 @@ def brotli_compress(out_dir, packages):
     print(f"brotli: {before/1e6:.1f} -> {after/1e6:.1f} MB ({len(names)} files)")
 
 
+# BusyTeX's pdftex.map was made (by updmap) for its /texlive tree only. The packages under /texmf
+# (Ubuntu's texlive-fonts-recommended, -science, …) bring Type 1 fonts with their own map files that
+# nothing ever registered, so pdfTeX couldn't see 120 of the fonts it had: a document using Courier,
+# stmaryrd, wasysym, marvosym, eurosym, txfonts, … ended in "Font … not found" without a PDF. These
+# are the maps TeX Live enables for them (updmap.cfg).
+EXTRA_MAPS = (
+    "chemarrow.map", "stmaryrd.map", "yhmath.map", "epiolmec.map", "esint.map", "scanpages.map",
+    "uag.map", "ubk.map", "ucr.map", "eurosym.map", "uhv.map", "manfnt.map", "marvosym.map",
+    "mflogo.map", "unc.map", "upl.map", "pxfonts.map", "utm.map", "txfonts.map", "wasy.map", "uzc.map",
+)
+PDFTEX_MAP = "/texmf-var/fonts/map/pdftex/updmap/pdftex.map"
+# File types a document asks for by name; bundled.txt lists them so the app knows what it needn't download.
+LISTED = (".sty", ".cls", ".clo", ".def", ".cfg", ".ldf", ".fd", ".bst", ".tex", ".bbx", ".cbx", ".lbx", ".tfm", ".vf", ".pfb", ".enc")
+
+
+def map_font(line):
+    """The TeX font a map line is for, or None for a comment or blank line."""
+    line = line.strip()
+    return line.split()[0] if line and line[0] not in "%*#;" else None
+
+
+def merge_maps(base, maps):
+    """base (pdftex.map) plus the lines of maps for fonts it doesn't have yet."""
+    have = {map_font(l) for l in base.splitlines()}
+    added = []
+    for text in maps:
+        for line in text.splitlines():
+            font = map_font(line)
+            if font and font not in have:
+                have.add(font)
+                added.append(line.strip())
+    return base.rstrip("\n") + "\n% MarkForge: fonts of the /texmf tree\n" + "\n".join(added) + "\n", len(added)
+
+
 PIPELINE_PATCHES = [
     # After creating the engine, BusyTeX checks that memory above the 64 MB header is zero with
     # HEAP32.slice(...).every(...): slice() copies ~450 MB (a huge memory spike on a phone, and
@@ -415,13 +449,26 @@ def main():
     expected = {}
     os.makedirs(out_dir, exist_ok=True)
     grand_before = grand_after = 0
+    loaded = {name: read_package(os.path.join(in_dir, name + ".js"), os.path.join(in_dir, name + ".data")) for name in packages}
+    found = {}
+    for _, meta, data in loaded.values():
+        for f in meta["files"]:
+            base = os.path.basename(f["filename"])
+            if base in EXTRA_MAPS and "/fonts/map/" in f["filename"]:
+                found[base] = data[f["start"]:f["end"]].decode("latin-1")
+    listed, merged = set(), 0
     for name in packages:
-        js, meta, data = read_package(os.path.join(in_dir, name + ".js"), os.path.join(in_dir, name + ".data"))
+        js, meta, data = loaded.pop(name)
         kept, blob, pos, fonts = [], bytearray(), 0, 0
         for f in sorted(meta["files"], key=lambda f: f["filename"]):
             if not keep(f["filename"]):
                 continue
             chunk = data[f["start"]:f["end"]]
+            if f["filename"].endswith(PDFTEX_MAP):
+                text, merged = merge_maps(chunk.decode("latin-1"), [found[m] for m in EXTRA_MAPS if m in found])
+                chunk = text.encode("latin-1")
+            if f["filename"].lower().endswith(LISTED):
+                listed.add(os.path.basename(f["filename"]))
             entry = {"filename": f["filename"], "start": pos, "end": pos + len(chunk)}
             if f["filename"].lower().endswith(".pfb"):
                 plain = t1_plain(chunk)
@@ -437,6 +484,10 @@ def main():
         grand_after += len(blob)
         print(f"{name:40s} {len(meta['files']):5d} -> {len(kept):5d} files  {len(data)/1e6:6.1f} -> {len(blob)/1e6:6.1f} MB  ({fonts} Type 1 fonts stored decrypted)")
     print(f"{'total':40s} {'':20s}{grand_before/1e6:6.1f} -> {grand_after/1e6:6.1f} MB (uncompressed)")
+    if len(found) != len(EXTRA_MAPS) or merged < 100:
+        raise SystemExit(f"font maps: only {len(found)} of {len(EXTRA_MAPS)} maps found, {merged} fonts added")
+    print(f"font maps: {merged} fonts of the /texmf tree made visible to pdfTeX")
+    open(os.path.join(out_dir, "bundled.txt"), "w", encoding="utf-8").write("\n".join(sorted(listed)) + "\n")
     check_js_loader(out_dir, packages, expected)
     patch_pipeline(out_dir)
     if use_brotli:

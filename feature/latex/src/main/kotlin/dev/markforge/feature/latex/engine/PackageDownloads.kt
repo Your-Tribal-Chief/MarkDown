@@ -5,12 +5,18 @@ import dev.markforge.core.model.CompileResult
 import dev.markforge.core.model.Severity
 
 /**
- * The compile → find missing files → download their TeX Live packages → compile again loop.
- * Shared by the app (LatexProjectViewModel) and the CI test that runs it against the real engine.
+ * Gets a project compiled with the TeX Live packages it needs. Shared by the app
+ * (LatexProjectViewModel) and the tests that run it against the real engine and real projects.
+ *
+ * 1. Read the project and download every package it asks for, together ([TexPackages.installRequested]).
+ * 2. Compile. What only TeX itself can find out (a font, a file a package asks for conditionally)
+ *    shows up in the log: download that and compile again, for as long as that gets anywhere.
+ * 3. When nothing more can be fetched, compile to the end with what there is. Like on Overleaf, a
+ *    document with errors still gives its PDF.
  */
 object PackageDownloads {
-    /** At most this many download-and-recompile rounds per compile (acmart needs four). */
-    const val MAX_ROUNDS = 12
+    /** Only against an endless loop: every round must install something new. */
+    const val MAX_ROUNDS = 40
 
     class Outcome(
         val result: CompileResult,
@@ -19,6 +25,8 @@ object PackageDownloads {
         /** The document's bitmap-only fonts were replaced by Latin Modern. */
         val usedLatinModern: Boolean,
         val rounds: Int,
+        /** Every downloaded package the project uses: pass it back as "known" next time. */
+        val packages: Set<String>,
     )
 
     val XETEX_PROBLEM = CompileError(
@@ -28,87 +36,114 @@ object PackageDownloads {
             "with \\usepackage[T1]{fontenc} and babel (e.g. \\usepackage[english]{babel}); Bangla text needs XeLaTeX and can't be compiled on the phone yet.",
     )
 
+    fun downloadProblems(errors: Map<String, Exception>): Map<String, CompileError> = errors.mapValues { (pkg, e) ->
+        CompileError(
+            "Couldn't download the $pkg package: ${e.message ?: "no connection"}",
+            Severity.ERROR,
+            hint = "Connect to the internet and compile again; packages are downloaded once and then work offline.",
+        )
+    }
+
     /**
-     * Compiles with [compile] (given the preamble to use); while it fails because of files a TeX
-     * Live package provides, installs those packages and compiles again. [progress] gets short
-     * status lines.
+     * [sources]: the text of the project's LaTeX files; [own]: the names of all its files.
+     * [compile] runs TeX with a preamble; with stopOnMissing it may end early when a TeX Live file
+     * is missing. [known]: packages an earlier compile of this project turned out to need.
+     * [progress] gets short status lines.
      */
-    inline fun compile(packages: TexPackages, progress: (String) -> Unit, compile: (preamble: String) -> CompileResult): Outcome {
+    inline fun compile(
+        packages: TexPackages,
+        sources: Sequence<String>,
+        own: Set<String>,
+        known: Set<String> = emptySet(),
+        noinline progress: (String) -> Unit,
+        compile: (preamble: String, stopOnMissing: Boolean) -> CompileResult,
+    ): Outcome {
         var preamble = ""
-        var result = compile(preamble)
-        val tried = HashSet<String>()
-        val problems = ArrayList<CompileError>()
+        val problems = LinkedHashMap<String, CompileError>()
         val fetched = ArrayList<String>()
-        var rounds = 0
-        while (!result.success && !result.stopped && rounds < MAX_ROUNDS) {
-            if (TexPackages.needsXeOrLuaTeX(result.log)) {
-                problems += XETEX_PROBLEM
-                break
-            }
-            val missing = TexPackages.missingFiles(result.log).filter { it !in tried }
-            if (missing.any { it.lowercase() in TexPackages.XETEX_ONLY }) {
-                problems += XETEX_PROBLEM
-                break
-            }
-            if (missing.isEmpty()) {
-                // Nothing to download: maybe the fonts only exist as bitmaps here.
-                val fallback = TexPackages.fontFallback(result.log)
-                if (fallback != null && preamble.isEmpty()) {
-                    preamble = fallback
-                    rounds++
-                    progress("Using Latin Modern for the document's fonts")
-                    result = compile(preamble)
-                    continue
-                }
-                break
-            }
-            tried += missing
-            val toInstall = LinkedHashSet<String>()
-            var offline = false
-            for (file in missing) {
-                progress("Looking up $file in TeX Live")
-                val pkg = try {
-                    packages.packageFor(file)
-                } catch (e: Exception) {
-                    problems += CompileError(
-                        "Couldn't look up $file: ${e.message ?: "no connection"}",
-                        Severity.ERROR,
-                        hint = "Missing packages are downloaded from TeX Live. Connect to the internet and compile again.",
-                    )
-                    offline = true
-                    break
-                }
-                when {
-                    pkg == null -> problems += CompileError(
-                        "$file isn't part of TeX Live",
-                        Severity.ERROR,
-                        hint = "Add $file to the project (Upload files), for example from the template you got it with.",
-                    )
-                    pkg !in packages.installed() -> toInstall += pkg
-                }
-            }
-            if (offline || toInstall.isEmpty()) break
-            var installedNow = 0
-            for (pkg in toInstall) {
-                progress("Downloading the $pkg package")
-                try {
-                    packages.install(pkg)
-                    fetched += pkg
-                    installedNow++
-                } catch (e: Exception) {
-                    problems += CompileError(
-                        "Couldn't download the $pkg package: ${e.message ?: "no connection"}",
-                        Severity.ERROR,
-                        hint = "Connect to the internet and compile again; packages are downloaded once and then work offline.",
-                    )
-                }
-            }
-            if (installedNow == 0) break
-            rounds++
-            progress("Compiling again with ${fetched.joinToString()}")
-            result = compile(preamble)
+        val use = LinkedHashSet(known)
+
+        try {
+            progress("Checking which packages this project needs")
+            val requested = packages.installRequested(sources, own, progress)
+            fetched += requested.installed
+            use += requested.needed
+            problems += downloadProblems(requested.failed)
+        } catch (e: java.io.IOException) {
+            problems["index"] = CompileError("Couldn't look up packages: ${e.message ?: "no connection"}", Severity.ERROR, hint = "Connect to the internet and compile again.")
         }
-        if (!result.success && !result.stopped && problems.none { it === XETEX_PROBLEM } && TexPackages.needsXeOrLuaTeX(result.log)) problems += XETEX_PROBLEM
-        return Outcome(result, fetched, problems, preamble.isNotEmpty() && result.success, rounds)
+
+        if (fetched.isNotEmpty()) progress("Compiling with ${fetched.size} downloaded ${if (fetched.size == 1) "package" else "packages"}")
+        packages.active = use.toSet()
+        var result = compile(preamble, true)
+        val tried = HashSet<String>()
+        var rounds = 1
+        while (!result.stopped && rounds < MAX_ROUNDS) {
+            if (TexPackages.needsXeOrLuaTeX(result.log)) break
+            val names = TexPackages.missingFiles(result.log).filter { it !in own }
+            // "Font x at 600 not found": its package may bring the font in another form.
+            val fonts = TexPackages.fontsWithoutGlyphs(result.log).flatMap { listOf("$it.pfb", "$it.vf", "$it.tfm") }
+            val missing = (names + fonts).filter { tried.add(it) }
+            val found = try {
+                packages.packagesFor(missing)
+            } catch (e: java.io.IOException) {
+                problems["index"] = CompileError("Couldn't look up packages: ${e.message ?: "no connection"}", Severity.ERROR, hint = "Connect to the internet and compile again.")
+                break
+            }
+            val have = packages.installed().toSet()
+            // Not in TeX Live 2023: a package made since then is in the current TeX Live, nearly
+            // always under the name of its file (keytheorems.sty -> keytheorems).
+            val newer = missing.filter { it !in found && (it.endsWith(".sty") || it.endsWith(".cls")) }.map { it.substringBeforeLast('.') }
+                .filter { it !in have && packages.installNewer(it) }
+            fetched += newer
+            // On the phone already, for another project.
+            val owners = if (missing.isEmpty()) emptyMap() else packages.owners()
+            val present = (missing.mapNotNull { owners[it] } + found.values.filter { it in have }).filter { it !in use }.distinct()
+            use += present
+            use += newer
+            val toInstall = found.values.toSet().filter { it !in have && it !in problems }
+            if (toInstall.isNotEmpty()) {
+                progress(TexPackages.downloading(toInstall))
+                val errors = packages.installAll(toInstall)
+                problems += downloadProblems(errors)
+                val new = toInstall.filter { it !in errors }
+                fetched += new
+                use += new
+                if (new.isEmpty() && present.isEmpty()) break
+                progress("Compiling again with ${new.joinToString()}")
+            } else if (newer.isNotEmpty() || present.isNotEmpty()) {
+                progress("Compiling again with ${(newer + present).joinToString()}")
+            } else {
+                // Nothing to download: maybe the fonts only exist as bitmaps here.
+                val fallback = if (preamble.isEmpty()) TexPackages.fontFallback(result.log) else null
+                if (fallback == null) break
+                preamble = fallback
+                progress("Using Latin Modern for the document's fonts")
+            }
+            rounds++
+            packages.active = use.toSet()
+            result = compile(preamble, true)
+        }
+        // Ended early on a file nothing can provide: let TeX go on without it.
+        if (result.partial && !result.stopped) {
+            progress("Finishing without the files TeX Live doesn't have")
+            rounds++
+            result = compile(preamble, false)
+        }
+        if (!result.success && !result.stopped) {
+            if (TexPackages.needsXeOrLuaTeX(result.log) || TexPackages.missingFiles(result.log).any { it.lowercase() in TexPackages.XETEX_ONLY }) {
+                problems["xetex"] = XETEX_PROBLEM
+            }
+            val lost = TexPackages.missingFiles(result.log).filter { it !in packages.bundled && it.lowercase() !in TexPackages.XETEX_ONLY }
+            val known = runCatching { packages.packagesFor(lost) }.getOrDefault(emptyMap())
+            lost.filter { it !in known }.take(5).forEach {
+                problems[it] = CompileError(
+                    "$it isn't part of TeX Live",
+                    Severity.ERROR,
+                    hint = "Add $it to the project (Upload files), for example from the template you got it with.",
+                )
+            }
+        }
+        return Outcome(result, fetched, problems.values.toList(), preamble.isNotEmpty() && result.success, rounds, use)
     }
 }

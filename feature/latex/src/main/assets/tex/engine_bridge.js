@@ -21,11 +21,12 @@
 
   function url(path) { return '/project/' + path.split('/').map(encodeURIComponent).join('/'); }
 
+  // Bytes, not text: a file in an old 8-bit encoding must reach TeX unchanged.
   async function readFile(f) {
     if (f.dir) return { path: f.path, contents: null };
     var r = await fetch(url(f.path));
     if (!r.ok) throw new Error('Could not read ' + f.path + ' (' + r.status + ')');
-    return { path: f.path, contents: f.text ? await r.text() : new Uint8Array(await r.arrayBuffer()) };
+    return { path: f.path, contents: new Uint8Array(await r.arrayBuffer()) };
   }
 
   function finish(jobId, res, pdf) {
@@ -122,7 +123,7 @@
         extrasSent = ex.version;
       }
       var transfer = files.filter(function (f) { return f.contents instanceof Uint8Array; }).map(function (f) { return f.contents.buffer; });
-      worker.postMessage({ type: 'compile', jobId: jobId, files: files, main: m.main, maxPasses: m.maxPasses || 4, preamble: m.preamble || '' }, transfer);
+      worker.postMessage({ type: 'compile', jobId: jobId, files: files, main: m.main, maxPasses: m.maxPasses, preamble: m.preamble || '', stopOnMissing: !!m.stopOnMissing }, transfer);
     } catch (e) {
       if (current && current.jobId === jobId) current = null;
       fail(jobId, String(e && e.message || e));

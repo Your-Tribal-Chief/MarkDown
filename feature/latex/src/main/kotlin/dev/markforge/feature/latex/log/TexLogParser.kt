@@ -111,7 +111,7 @@ object TexLogParser {
             val name = m.groupValues[1]
             return when {
                 name.endsWith(".sty") || name.endsWith(".cls") ->
-                    "${name.substringBeforeLast('.')} isn't in the offline TeX bundle. Import $name into this project, or remove it from the preamble."
+                    "${name.substringBeforeLast('.')} isn't in the app or in TeX Live. Import $name into this project, or remove it from the preamble."
                 else -> "MarkForge can't find $name in this project. Check the file name and folder (paths are case-sensitive)."
             }
         }
@@ -119,6 +119,8 @@ object TexLogParser {
             return "This font needs METAFONT, which can't run on the phone. Add \\usepackage[T1]{fontenc} and \\usepackage{lmodern} to the preamble."
         }
         return when {
+            message.contains("Unknown graphics extension: .eps") || (message.contains("-eps-converted-to.pdf") && message.contains("not found")) ->
+                "pdfLaTeX can't read .eps images on the phone. Convert the image to PDF or PNG and include that."
             message.startsWith("Undefined control sequence") -> {
                 val cs = context?.trim()?.let { ctx -> Regex("\\\\[A-Za-z@]+").findAll(ctx).lastOrNull()?.value }
                 if (cs != null) "$cs isn't defined. Check the spelling, or load the package that provides it." else "A command isn't defined. Check the spelling, or load the package that provides it."

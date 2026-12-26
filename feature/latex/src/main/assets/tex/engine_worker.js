@@ -118,13 +118,14 @@ async function compile(m) {
     await started;
     await extrasSet;
     if (!tex) throw new Error('The TeX engine failed to start.');
-    var res = await tex.compile(m.files, m.main, { maxPasses: m.maxPasses || 4, preamble: m.preamble || '' });
+    var res = await tex.compile(m.files, m.main, { maxPasses: m.maxPasses, preamble: m.preamble || '', stopOnMissing: !!m.stopOnMissing });
     var pdf = res.pdf || null;
     postMessage({
       type: 'result', jobId: m.jobId, pdf: pdf,
       res: {
         exitCode: res.exitCode, passes: res.passes, bibtex: res.bibtex, log: res.log, fullLog: res.fullLog,
-        millis: res.millis, pdfBytes: pdf ? pdf.length : 0, limitsTier: res.limitsTier || 0
+        millis: res.millis, pdfBytes: pdf ? pdf.length : 0, limitsTier: res.limitsTier || 0,
+        stoppedOnMissing: !!res.stoppedOnMissing
       }
     }, pdf ? [pdf.buffer] : []);
   } catch (e) {

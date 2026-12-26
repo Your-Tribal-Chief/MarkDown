@@ -3,6 +3,8 @@ package dev.markforge.feature.latex
 import dev.markforge.core.model.CompileResult
 import dev.markforge.feature.latex.engine.PackageDownloads
 import dev.markforge.feature.latex.engine.TexPackages
+import dev.markforge.feature.latex.project.LatexProjectStore
+import dev.markforge.feature.latex.project.ProjectSources
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -137,11 +139,17 @@ class PackageDownloadCompileTest {
             "biblatex-biber",
             """
             \documentclass{article}
-            \usepackage[backend=biber,style=numeric]{biblatex}
+            \usepackage[backend=biber,style=ieee]{biblatex}
+            \begin{filecontents}[overwrite]{r.bib}
+            @article{k, author={Ada Lovelace}, title={Notes}, journaltitle={J}, date={1843}}
+            \end{filecontents}
+            \addbibresource{r.bib}
             \begin{document}
-            Biber can't run on the phone, so citations stay unresolved, but the PDF is made.
+            Biber can't run on the phone; BibTeX resolves this \cite{k} instead.
+            \printbibliography
             \end{document}
             """,
+            check = { if ("Citation 'k'" in it.result.log.substringAfterLast("=== pdflatex pass")) "the citation stayed unresolved" else null },
         ),
         Doc(
             "xelatex-only",
@@ -162,29 +170,72 @@ class PackageDownloadCompileTest {
         ),
     )
 
+    /** A student report with the packages of real capstone templates, chapters and a missing image. */
+    private val capstone = Doc("capstone-zip", "", check = { o ->
+        val last = o.result.log.substringAfterLast("=== pdflatex pass")
+        when {
+            o.rounds > 4 -> "took ${o.rounds} rounds: packages should be found before the first compile"
+            "undefined references" in last || Regex("Citation .* undefined").containsMatchIn(last) -> "references stayed unresolved"
+            Regex("(?m)^\\S+\\.\\w+:\\d+: ").findAll(last).count() != 1 -> "expected only the missing image's error"
+            else -> null
+        }
+    })
+
     @Test fun commonDocumentsCompileAfterDownloadingTheirPackages() {
         assumeTrue("set MF_NET_TEST=1 and MF_TEX_SMOKE=1 to run", System.getenv("MF_NET_TEST") == "1" && System.getenv("MF_TEX_SMOKE") == "1")
         val root = File(System.getProperty("markforge.root"))
         val bundle = File(System.getProperty("markforge.texbundle"))
         val out = File(root, "feature/latex/build/texpkg-check").apply { deleteRecursively(); mkdirs() }
-        val packages = TexPackages(File(out, "tex_packages"))
+        val driver = File(root, "feature/latex/src/main/assets/tex")
+        // As LatexModule.kt sets it up on the phone.
+        val packages = TexPackages(
+            File(out, "tex_packages"),
+            shippedIndex = { File(driver, "index-tl2023.tsv.xz").inputStream() },
+            bundledNames = { File(bundle, "bundled.txt").readLines().toSet() + TexPackages.pgfNames(File(driver, "pgf.index.json").readText()) },
+        )
         val report = StringBuilder()
         val failures = ArrayList<String>()
-        for (doc in docs) {
-            val project = File(out, doc.name).apply { mkdirs() }
-            File(project, "main.tex").writeText(doc.tex.trimIndent())
+        // The capstone report goes in as a .zip, like a project from Overleaf.
+        val store = LatexProjectStore(File(out, "projects"))
+        for (doc in docs + capstone) {
+            val project: File
+            val main: String
+            if (doc === capstone) {
+                val zip = java.io.ByteArrayOutputStream()
+                java.util.zip.ZipOutputStream(zip).use { z ->
+                    val base = File(root, "tools/devicesmoke")
+                    File(base, "capstone-report").walkTopDown().filter { it.isFile }.forEach { f ->
+                        z.putNextEntry(java.util.zip.ZipEntry(f.relativeTo(base).invariantSeparatorsPath))
+                        z.write(f.readBytes())
+                        z.closeEntry()
+                    }
+                }
+                val imported = store.importZipProject("capstone") { zip.toByteArray().inputStream() }.first
+                project = File(imported.rootPath)
+                main = imported.mainFile
+            } else {
+                project = File(out, doc.name).apply { mkdirs() }
+                File(project, "main.tex").writeText(doc.tex.trimIndent())
+                main = "main.tex"
+            }
+            val pdf = File(project, main.removeSuffix(".tex") + ".pdf")
             report.append("== ${doc.name}\n")
             var round = 0
             val started = System.currentTimeMillis()
-            val outcome = PackageDownloads.compile(packages, progress = { report.append("  ").append(it).append('\n') }) { preamble ->
+            val outcome = PackageDownloads.compile(
+                packages, ProjectSources.texts(project), ProjectSources.names(project),
+                progress = { synchronized(report) { report.append("  ").append(it).append('\n') } },
+            ) { preamble, stopOnMissing ->
                 round++
-                File(project, "main.pdf").delete()
+                pdf.delete()
                 val t0 = System.currentTimeMillis()
                 val builder = ProcessBuilder(
                     "node", File(root, "tools/texsmoke/compile.mjs").absolutePath, bundle.absolutePath,
-                    File(root, "feature/latex/src/main/assets/tex").absolutePath, project.absolutePath, "main.tex", packages.treeDir.absolutePath,
+                    driver.absolutePath, project.absolutePath, main, packages.treeDir.absolutePath,
+                    File(project, ".extras").apply { writeText(packages.files().joinToString("\n")) }.absolutePath,
                 ).directory(File(root, "tools/texsmoke")).redirectError(File(project, "compile-$round.stderr.txt"))
                 builder.environment()["MF_PREAMBLE"] = preamble
+                builder.environment()["MF_STOP_ON_MISSING"] = if (stopOnMissing) "1" else "0"
                 val process = builder.start()
                 val json = process.inputStream.bufferedReader().readText()
                 check(process.waitFor(20, TimeUnit.MINUTES)) { "compile timed out" }
@@ -192,7 +243,7 @@ class PackageDownloadCompileTest {
                 File(project, "compile-$round.log").writeText(log)
                 val exit = Regex("\"exitCode\":(-?\\d+)").find(json)?.groupValues?.get(1)?.toInt() ?: -1
                 report.append("  round $round: exit $exit, ${(System.currentTimeMillis() - t0) / 1000} s${if (preamble.isNotEmpty()) ", preamble $preamble" else ""}\n")
-                CompileResult(success = exit == 0 && File(project, "main.pdf").isFile, pdfPath = null, log = log, diagnostics = emptyList(), passes = 0, durationMs = 0)
+                CompileResult(success = pdf.isFile, pdfPath = null, log = log, diagnostics = emptyList(), passes = 0, durationMs = 0, partial = "\"stoppedOnMissing\":true" in json)
             }
             val ok = outcome.result.success == doc.expectPdf
             val extra = doc.check(outcome)

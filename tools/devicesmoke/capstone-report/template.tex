@@ -1,0 +1,14 @@
+\documentclass[12pt,a4paper,oneside]{report}
+\usepackage{mf-capstone}
+\begin{document}
+\pagenumbering{roman}
+\input{frontmatter/declaration}
+\tableofcontents
+\listoffigures
+\listoftables
+\clearpage\pagenumbering{arabic}
+\include{chapters/problem}
+\include{chapters/design}
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+\end{document}

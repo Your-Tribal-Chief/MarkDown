@@ -1,6 +1,6 @@
 // Compiles one project through the app's own engine page (engine.html + bridge + worker) in
 // headless Chrome, with an optional extra TEXMF tree of downloaded packages, like TexEngine does.
-// Usage: node compile.mjs <BusyTeX assets dir> <driver assets dir> <project dir> <main.tex> [<extra texmf-dist dir>]
+// Usage: node compile.mjs <BusyTeX assets dir> <driver assets dir> <project dir> <main.tex> [<extra texmf-dist dir> [<file listing the extra files to use>]]
 // Prints one JSON line: {exitCode, passes, pdfBytes, fullLog, error}; writes <main>.pdf on success.
 import http from 'node:http';
 import zlib from 'node:zlib';
@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
 
-const [bundleDir, driverDir, projectDir, main, extraDir] = process.argv.slice(2);
+const [bundleDir, driverDir, projectDir, main, extraDir, extraList] = process.argv.slice(2);
 const types = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html', '.json': 'application/json' };
 
 function walk(dir, base = dir) {
@@ -20,8 +20,12 @@ function walk(dir, base = dir) {
 }
 
 
+function extraFiles(dir) {
+  return extraList ? fs.readFileSync(extraList, 'utf8').split('\n').filter(Boolean) : walk(dir);
+}
+
 function extraBundle(dir) {
-  const list = walk(dir);
+  const list = extraFiles(dir);
   let offset = 0;
   const index = list.map(p => { const size = fs.statSync(path.join(dir, p)).size; const e = [p, offset, size]; offset += size; return e; });
   const json = Buffer.from(JSON.stringify(index), 'utf8');
@@ -64,10 +68,11 @@ await page.addInitScript(() => {
   };
 });
 await page.goto(base + '/assets/tex/engine.html');
-const extras = walk(extraDir);
+const extras = extraFiles(extraDir);
 const manifest = {
-  main, maxPasses: 4, preamble: process.env.MF_PREAMBLE || '',
-  files: walk(projectDir).filter(f => !/\.(aux|log|toc|out|bbl|blg|pdf)$/.test(f) || f.startsWith('images/'))
+  main, maxPasses: 5, preamble: process.env.MF_PREAMBLE || '', stopOnMissing: process.env.MF_STOP_ON_MISSING === '1',
+  // As CompileManifest.kt: everything but what TeX regenerates and this document's own PDF.
+  files: walk(projectDir).filter(f => !/\.(aux|log|toc|out|blg|nav|snm|lof|lot|fls|fdb_latexmk|synctex|vrb|xdv)$/i.test(f) && f !== main.replace(/\.[^.]*$/, '.pdf') && !/(^|\/)\./.test(f))
     .map(f => ({ path: f, text: /\.(tex|bib|sty|cls|bst|def|cfg|clo|txt)$/.test(f), dir: false })),
   extras: { version: extras.length ? 'v' + extras.length + '-' + extras.join('').length : '', files: extras },
 };
@@ -79,7 +84,7 @@ const out = await page.evaluate(async (m) => {
   while (!ev.result) await new Promise(r => setTimeout(r, 200));
   return Object.assign({}, ev.result, { pdf: ev.chunks.join('') });
 }, manifest);
-if (out.pdf) fs.writeFileSync(path.join(projectDir, main.replace(/\.tex$/, '.pdf')), Buffer.from(out.pdf, 'base64'));
+if (out.pdf) fs.writeFileSync(path.join(projectDir, main.replace(/\.[^.]*$/, '.pdf')), Buffer.from(out.pdf, 'base64'));
 delete out.pdf;
 process.stdout.write(JSON.stringify(out) + '\n');
 await browser.close();

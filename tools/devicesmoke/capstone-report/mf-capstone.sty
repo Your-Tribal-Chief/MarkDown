@@ -1,0 +1,30 @@
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{mf-capstone}[2026/12/27 A university report style, for MarkForge's tests]
+% The package set of the capstone report templates students use on Overleaf.
+\RequirePackage[a4paper,margin=25mm]{geometry}
+\RequirePackage[T1]{fontenc}
+\RequirePackage[utf8]{inputenc}
+\RequirePackage{newtxtext}
+\RequirePackage[scaled=0.92]{helvet}
+\RequirePackage{courier}
+\RequirePackage[htt]{hyphenat}
+\RequirePackage{setspace}\onehalfspacing
+\RequirePackage{microtype}
+\RequirePackage{amsmath,amssymb}
+\RequirePackage{newtxmath}
+\RequirePackage{graphicx}\graphicspath{{figures/}}
+\RequirePackage{pdflscape,float,booktabs,array,tabularx,longtable,multirow,colortbl}
+\RequirePackage[font=small,labelfont=bf]{caption}
+\RequirePackage{subcaption,enumitem,needspace,xcolor,listings}
+\lstset{basicstyle=\ttfamily\footnotesize,breaklines=true,frame=single,numbers=left}
+\RequirePackage{tikz}\usetikzlibrary{arrows.meta,positioning,fit,shapes.geometric,calc}
+\RequirePackage{pgfplots}\pgfplotsset{compat=1.18}
+\RequirePackage{pgfgantt}
+\RequirePackage[most]{tcolorbox}
+\RequirePackage{titlesec,fancyhdr}
+\setlength{\headheight}{14pt}
+\pagestyle{fancy}\fancyhf{}\fancyhead[L]{\nouppercase{\leftmark}}\fancyhead[R]{\thepage}
+\RequirePackage{cite}
+\RequirePackage[hidelinks]{hyperref}
+\RequirePackage[nameinlink,capitalise]{cleveref}
+\endinput

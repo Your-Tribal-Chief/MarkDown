@@ -136,6 +136,13 @@ fun LatexProjectScreen(
         }
     }
 
+    // Android freezes apps soon after the screen goes off: keep it on while a compile or download runs.
+    val screen = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(state.compiling) {
+        screen.keepScreenOn = state.compiling
+        onDispose { screen.keepScreenOn = false }
+    }
+
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         TexEngineHost(viewModel.engine)
         BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
@@ -354,6 +361,7 @@ private fun DiagnosticsBar(state: ProjectUiState, onOpen: () -> Unit) {
     val warnings = r.diagnostics.size - errors
     val summary = when {
         r.success && r.diagnostics.isEmpty() -> "PDF ready in %.1f s".format(r.durationMs / 1000.0)
+        r.success && errors > 0 -> "PDF ready, $errors ${if (errors == 1) "error" else "errors"} in the document"
         r.success -> "PDF ready, $warnings ${if (warnings == 1) "warning" else "warnings"}"
         else -> "$errors ${if (errors == 1) "error" else "errors"}. Tap to see where."
     }
@@ -364,7 +372,7 @@ private fun DiagnosticsBar(state: ProjectUiState, onOpen: () -> Unit) {
         onClickLabel = "Show compile messages",
     ) {
         Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(10.dp).clip(CircleShape).background(if (r.success) Color(0xFF2DA44E) else Color(0xFFD9534F)))
+            Box(Modifier.size(10.dp).clip(CircleShape).background(if (!r.success) Color(0xFFD9534F) else if (errors > 0) Color(0xFFD9822B) else Color(0xFF2DA44E)))
             Spacer(Modifier.width(10.dp))
             Text(summary, style = MaterialTheme.typography.labelLarge)
         }
@@ -377,7 +385,7 @@ private fun DiagnosticsSheet(state: ProjectUiState, onJump: (CompileError) -> Un
     var showLog by remember { mutableStateOf(r.diagnostics.isEmpty() && !r.success) }
     Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
         Row(Modifier.padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (r.success) "Compiled" else "Compile failed", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            Text(if (!r.success) "Compile failed" else if (r.errors.isNotEmpty()) "Compiled with errors" else "Compiled", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             TextButton(onClick = { showLog = !showLog }) { Text(if (showLog) "Messages" else "Full log") }
         }
         Text(

@@ -19,9 +19,18 @@ class LatexProjectStore(val root: File) {
     companion object {
         val EDITABLE_EXTENSIONS = setOf("tex", "bib", "sty", "cls", "bst", "txt", "def", "cfg")
         val IMPORTABLE_IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "pdf", "webp")
-        /** Files TeX regenerates on every build. */
-        val BUILD_EXTENSIONS = setOf("aux", "log", "toc", "out", "bbl", "blg", "nav", "snm", "lof", "lot", "fls", "fdb_latexmk", "synctex", "vrb", "xdv")
+        /**
+         * Files TeX regenerates on every build. Not .bbl: the app never saves one, so it came with the
+         * project (arXiv sources) and can be its only bibliography.
+         */
+        val BUILD_EXTENSIONS = setOf("aux", "log", "toc", "out", "blg", "nav", "snm", "lof", "lot", "fls", "fdb_latexmk", "synctex", "vrb", "xdv")
         private const val MAIN_MARKER = ".markforge-main"
+        private val DOCUMENT_CLASS = Regex("\\\\documentclass\\s*(?:\\[[^\\]]*\\])?\\s*\\{([^}]*)\\}")
+        private val INPUTS = Regex("\\\\(?:input|include|subfile|import)\\s*\\{")
+        /** Documents that are normally a part of another one. */
+        private val PART_CLASSES = setOf("standalone", "subfiles")
+        private val MAIN_NAMES = listOf("main", "thesis", "paper", "report", "template", "book", "dissertation", "article", "manuscript", "root")
+        private val SIDE_NAMES = listOf("test", "figure", "fig_", "cover", "letter", "poster", "response", "rebuttal", "supp")
     }
 
     fun list(): List<LatexProject> =
@@ -212,18 +221,41 @@ class LatexProjectStore(val root: File) {
         File(dirOf(project), MAIN_MARKER).writeText(rel)
     }
 
-    /** main.tex, unless the user picked another; else the first .tex with \documentclass. */
+    /**
+     * The file to compile: the one the user picked, else main.tex, else the .tex that looks most like
+     * the whole document ([mainScore]). Projects often hold several complete .tex files (figures as
+     * standalone documents, tests, a poster), so the first \documentclass isn't enough.
+     */
     fun mainFile(dir: File): String {
         File(dir, MAIN_MARKER).takeIf { it.isFile }?.readText()?.trim()?.let { chosen ->
             if (PathSanitizer.resolveInside(dir, chosen)?.isFile == true) return chosen
         }
         if (File(dir, "main.tex").isFile) return "main.tex"
-        val texFiles = dir.walkTopDown().filter { it.isFile && it.extension.lowercase() == "tex" }
+        val texFiles = dir.walkTopDown().onEnter { it == dir || !it.name.startsWith(".") }.filter { it.isFile && it.extension.lowercase() == "tex" }
             .sortedWith(compareBy({ it.relativeTo(dir).invariantSeparatorsPath.count { c -> c == '/' } }, { it.path })).toList()
-        return texFiles.firstOrNull { runCatching { it.readText().contains("\\documentclass") }.getOrDefault(false) }
+        return texFiles.mapNotNull { f -> mainScore(f, f.relativeTo(dir).invariantSeparatorsPath)?.let { f to it } }
+            .maxByOrNull { it.second }?.first // the first (highest folder, then by name) of equals
             ?.relativeTo(dir)?.invariantSeparatorsPath
             ?: texFiles.firstOrNull()?.relativeTo(dir)?.invariantSeparatorsPath
             ?: "main.tex"
+    }
+
+    /** How much [file] looks like the project's main file; null if it isn't a complete document. */
+    private fun mainScore(file: File, rel: String): Int? {
+        if (file.length() > 4_000_000) return null
+        val text = runCatching { file.readText(Charsets.ISO_8859_1) }.getOrNull() ?: return null
+        val code = text.lineSequence().filterNot { it.trimStart().startsWith("%") }.joinToString("\n")
+        val cls = DOCUMENT_CLASS.find(code)?.groupValues?.get(1)?.trim() ?: return null
+        val name = rel.substringAfterLast('/').substringBeforeLast('.').lowercase()
+        var score = 0
+        if (code.contains("\\begin{document}")) score += 40
+        // Chapters and sections pulled in: this is the file that holds the document together.
+        score += minOf(INPUTS.findAll(code).count(), 10) * 6
+        if (code.contains("\\tableofcontents") || code.contains("\\maketitle")) score += 10
+        if (cls in PART_CLASSES) score -= 60
+        if (MAIN_NAMES.any { name == it }) score += 30 else if (MAIN_NAMES.any { it in name }) score += 10
+        if (SIDE_NAMES.any { it in name }) score -= 25
+        return score - 15 * rel.count { it == '/' }
     }
 
     fun outputPdf(project: LatexProject): File = File(dirOf(project), project.mainFile.substringBeforeLast('.') + ".pdf")
