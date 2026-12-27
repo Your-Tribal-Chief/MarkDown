@@ -61,7 +61,7 @@ page.on('console', m => { if (/\[host\]/.test(m.text())) process.stderr.write(m.
 await page.addInitScript(() => {
   const ev = window.__ev = { ready: 0, failed: [], chunks: [], result: null };
   window.MarkForgeEngine = {
-    onReady() { ev.ready++; }, onFailed(m) { ev.failed.push(m); }, onRestarting() {},
+    onReady() { ev.ready++; }, onFailed(m) { ev.failed.push(m); }, onRestarting() {}, onAlive() {},
     onPrint(m) { console.log('[host] ' + m); },
     onPdfChunk(id, i, n, b64) { ev.chunks[i] = b64; },
     onResult(id, json) { ev.result = JSON.parse(json); },

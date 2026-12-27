@@ -31,6 +31,9 @@ object TexDependencies {
                             opts["bibstyle"]?.let { out += "$it.bbx" }
                             opts["citestyle"]?.let { out += "$it.cbx" }
                         }
+                        // Fonts these take from other packages; TeX would only miss them once it typesets.
+                        "newtxtext" -> out += "qtmr.pfb"
+                        "newpxtext" -> { out += "qplr.pfb"; out += "ntx-ec-lf.enc" }
                         // The app has tcolorbox, but its skins library loads a package it doesn't have.
                         "tcolorbox" -> if (opts.keys.any { it in setOf("most", "many", "all", "skins") }) out += "tikzfill.image.sty"
                     }
@@ -43,6 +46,7 @@ object TexDependencies {
                 "usefonttheme" -> names.forEach { out += "beamerfonttheme$it.sty" }
                 "useinnertheme" -> names.forEach { out += "beamerinnertheme$it.sty" }
                 "useoutertheme" -> names.forEach { out += "beameroutertheme$it.sty" }
+                "tcbuselibrary" -> if (names.any { it in setOf("most", "many", "all", "skins") }) out += "tikzfill.image.sty"
                 "bibliographystyle" -> names.forEach { out += "$it.bst" }
             }
         }
@@ -52,7 +56,7 @@ object TexDependencies {
     }
 
     private val COMMAND = Regex(
-        "\\\\(usepackage|RequirePackageWithOptions|RequirePackage|documentclass|LoadClassWithOptions|LoadClass|usetikzlibrary|usepgfplotslibrary|" +
+        "\\\\(usepackage|RequirePackageWithOptions|RequirePackage|documentclass|LoadClassWithOptions|LoadClass|usetikzlibrary|usepgfplotslibrary|tcbuselibrary|" +
             "usetheme|usecolortheme|usefonttheme|useinnertheme|useoutertheme|bibliographystyle)(?![A-Za-z@])",
     )
     private val INPUT = Regex("(?m)^\\\\input\\s*\\{?\\s*([A-Za-z0-9_.-]+)")

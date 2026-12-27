@@ -490,6 +490,9 @@ def main():
     open(os.path.join(out_dir, "bundled.txt"), "w", encoding="utf-8").write("\n".join(sorted(listed)) + "\n")
     check_js_loader(out_dir, packages, expected)
     patch_pipeline(out_dir)
+    # Sizes the app announces while decompressing, so the engine page can read into one buffer.
+    sizes = {n: os.path.getsize(os.path.join(out_dir, n)) for n in [p + ".data" for p in packages] + ["busytex.wasm"] if os.path.exists(os.path.join(out_dir, n))}
+    open(os.path.join(out_dir, "sizes.txt"), "w").write("".join(f"{n}\t{s}\n" for n, s in sorted(sizes.items())))
     if use_brotli:
         brotli_compress(out_dir, packages)
 

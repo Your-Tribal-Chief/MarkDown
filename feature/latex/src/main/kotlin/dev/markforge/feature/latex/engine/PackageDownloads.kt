@@ -58,7 +58,10 @@ object PackageDownloads {
         noinline progress: (String) -> Unit,
         compile: (preamble: String, stopOnMissing: Boolean) -> CompileResult,
     ): Outcome {
-        var preamble = ""
+        var latinModern = ""
+        // microtype's font expansion fails on a font without glyph files, without naming it; with
+        // expansion off, the same compile says which font it is.
+        var noExpansion = ""
         val problems = LinkedHashMap<String, CompileError>()
         val fetched = ArrayList<String>()
         val use = LinkedHashSet(known)
@@ -75,7 +78,7 @@ object PackageDownloads {
 
         if (fetched.isNotEmpty()) progress("Compiling with ${fetched.size} downloaded ${if (fetched.size == 1) "package" else "packages"}")
         packages.active = use.toSet()
-        var result = compile(preamble, true)
+        var result = compile("", true)
         val tried = HashSet<String>()
         var rounds = 1
         while (!result.stopped && rounds < MAX_ROUNDS) {
@@ -110,25 +113,33 @@ object PackageDownloads {
                 fetched += new
                 use += new
                 if (new.isEmpty() && present.isEmpty()) break
+                noExpansion = ""
                 progress("Compiling again with ${new.joinToString()}")
             } else if (newer.isNotEmpty() || present.isNotEmpty()) {
+                noExpansion = ""
                 progress("Compiling again with ${(newer + present).joinToString()}")
             } else {
                 // Nothing to download: maybe the fonts only exist as bitmaps here.
-                val fallback = if (preamble.isEmpty()) TexPackages.fontFallback(result.log) else null
-                if (fallback == null) break
-                preamble = fallback
-                progress("Using Latin Modern for the document's fonts")
+                val fallback = if (latinModern.isEmpty()) TexPackages.fontFallback(result.log) else null
+                if (fallback != null) {
+                    latinModern = fallback
+                    progress("Using Latin Modern for the document's fonts")
+                } else if (noExpansion.isEmpty() && TexPackages.expansionFailed(result.log)) {
+                    noExpansion = TexPackages.NO_EXPANSION
+                    progress("Looking for a font the document uses")
+                } else {
+                    break
+                }
             }
             rounds++
             packages.active = use.toSet()
-            result = compile(preamble, true)
+            result = compile(latinModern + noExpansion, true)
         }
         // Ended early on a file nothing can provide: let TeX go on without it.
         if (result.partial && !result.stopped) {
             progress("Finishing without the files TeX Live doesn't have")
             rounds++
-            result = compile(preamble, false)
+            result = compile(latinModern + noExpansion, false)
         }
         if (!result.success && !result.stopped) {
             if (TexPackages.needsXeOrLuaTeX(result.log) || TexPackages.missingFiles(result.log).any { it.lowercase() in TexPackages.XETEX_ONLY }) {
@@ -144,6 +155,6 @@ object PackageDownloads {
                 )
             }
         }
-        return Outcome(result, fetched, problems.values.toList(), preamble.isNotEmpty() && result.success, rounds, use)
+        return Outcome(result, fetched, problems.values.toList(), latinModern.isNotEmpty() && result.success, rounds, use)
     }
 }

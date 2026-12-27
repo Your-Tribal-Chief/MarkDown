@@ -153,10 +153,47 @@ class TexEngine(private val appContext: Context, val packages: TexPackages) {
             note("engine WebView created, loading engine.html")
             _status.value = EngineStatus.Loading
             _progress.value = "Loading TeX Live into memory"
+            watch(wv)
             wv.loadUrl("https://appassets.androidplatform.net/assets/tex/engine.html")
         }
         (wv.parent as? ViewGroup)?.removeView(wv)
         host.addView(wv, FrameLayout.LayoutParams(1, 1))
+    }
+
+    /** Counts the page's heartbeats ([Bridge.onAlive]). */
+    @Volatile private var beats = 0
+    private var restarts = 0
+
+    /**
+     * Starts the engine over when it hangs while starting: its page shows no sign of life for 90
+     * seconds, or it isn't ready after six minutes. (Checks stop while Android has the app frozen,
+     * so time in the background doesn't count.)
+     */
+    @MainThread
+    private fun watch(wv: WebView) {
+        var seen = beats
+        var silent = 0
+        var checks = 0
+        val check = object : Runnable {
+            override fun run() {
+                if (webView !== wv) return
+                if (_status.value !is EngineStatus.Loading) {
+                    if (_status.value is EngineStatus.Ready) restarts = 0
+                    return
+                }
+                checks++
+                silent = if (beats == seen) silent + 1 else 0
+                seen = beats
+                if (silent >= 9 || checks >= 36) {
+                    note("engine start hung (${if (silent >= 9) "no sign of life" else "never ready"}), restart ${restarts + 1}")
+                    if (restarts++ < 3) teardown(null, restart = true)
+                    else teardown("The TeX engine didn't start. Close other apps, then tap Restart engine.")
+                    return
+                }
+                main.postDelayed(this, 10_000)
+            }
+        }
+        main.postDelayed(check, 10_000)
     }
 
     @MainThread
@@ -294,6 +331,11 @@ class TexEngine(private val appContext: Context, val packages: TexPackages) {
         }
 
         @JavascriptInterface
+        fun onAlive() {
+            beats++
+        }
+
+        @JavascriptInterface
         fun onRestarting() {
             note("engine restarting")
             _status.value = EngineStatus.Loading
@@ -341,7 +383,14 @@ class TexEngine(private val appContext: Context, val packages: TexPackages) {
                     TimedStream(org.brotli.dec.BrotliInputStream(context.assets.open("$path.br"), 1 shl 16), path.substringAfterLast('/'))
                 }.onFailure { note("couldn't open $path.br: $it") }.getOrNull()
                 ?: return null
-            return WebResourceResponse(mimeOf(path), null, stream)
+            val size = sizes[path.removePrefix("tex/")]
+            return if (size == null) WebResourceResponse(mimeOf(path), null, stream)
+            else WebResourceResponse(mimeOf(path), null, 200, "OK", mapOf("X-MF-Size" to size), stream)
+        }
+
+        /** Uncompressed sizes of the large assets (trim_bundle.py). */
+        private val sizes: Map<String, String> by lazy {
+            runCatching { context.assets.open("tex/sizes.txt").bufferedReader().readLines().associate { it.substringBefore('\t') to it.substringAfter('\t').trim() } }.getOrDefault(emptyMap())
         }
     }
 

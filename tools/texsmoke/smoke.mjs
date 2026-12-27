@@ -31,6 +31,9 @@ function extraBundle(dir) {
   return Buffer.concat([head, json, ...list.map(p => fs.readFileSync(path.join(dir, p)))]);
 }
 
+/** File name -> how many more requests for it hang half way. */
+const stall = new Map();
+
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent(req.url.split('?')[0]);
   if (url === '/extra/.bundle') { res.writeHead(200); res.end(extraBundle(path.join(fixturesDir, 'extra'))); return; }
@@ -46,6 +49,15 @@ const server = http.createServer((req, res) => {
   else if (url.startsWith('/extra/')) file = path.join(fixturesDir, 'extra', url.slice('/extra/'.length));
   // The engine and TeX Live packages ship Brotli-compressed (<name>.br); the app decompresses
   // them while serving them (TexEngine.AssetHandler), and so does this server.
+  const stalls = file ? stall.get(path.basename(file)) || 0 : 0;
+  if (stalls > 0) {
+    // A response that stops half way without an error, as seen on a phone.
+    stall.set(path.basename(file), stalls - 1);
+    const data = fs.existsSync(file) ? fs.readFileSync(file) : zlib.brotliDecompressSync(fs.readFileSync(file + '.br'));
+    res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream' });
+    res.write(data.subarray(0, data.length >> 1));
+    return;
+  }
   if (file && !fs.existsSync(file) && fs.existsSync(file + '.br')) {
     res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream' });
     fs.createReadStream(file + '.br').pipe(zlib.createBrotliDecompress()).pipe(res);
@@ -100,7 +112,7 @@ await app.addInitScript(() => {
   window.MarkForgeEngine = {
     onReady() { ev.ready++; },
     onFailed(m) { ev.failed.push(m); },
-    onRestarting() { ev.restarting++; },
+    onRestarting() { ev.restarting++; }, onAlive() {},
     onPrint(m) { ev.prints.push(m); if (/large document|retrying/.test(m)) console.log('[host] ' + m); },
     onPdfChunk(id, i, n, b64) { (ev.chunks[id] = ev.chunks[id] || [])[i] = b64; },
     onResult(id, json) { ev.results[id] = JSON.parse(json); },
@@ -155,6 +167,28 @@ for (const c of appCases) {
   const ok = ready && c.check(r) && (!c.cancelAfterMs || r.wall < c.cancelAfterMs + 5000);
   if (!ok) failed++;
   console.log(`${ok ? 'PASS' : 'FAIL'} ${c.name} ${JSON.stringify(r)}`);
+}
+// Reads that stall while the engine starts are given up and repeated.
+{
+  const names = ['engine_worker.js', 'busytex.wasm', 'texlive-basic.data', 'pgf.bundle'];
+  names.forEach(n => stall.set(n, 2));
+  const page2 = await browser.newPage();
+  await page2.addInitScript(() => {
+    const ev = window.__ev = { ready: 0, failed: [], again: 0 };
+    window.__mfStallMs = 1500;
+    window.MarkForgeEngine = {
+      onReady() { ev.ready++; }, onFailed(m) { ev.failed.push(m); }, onRestarting() {}, onAlive() {},
+      onPrint(m) { if (/^reading .* again/.test(m)) ev.again++; }, onPdfChunk() {}, onResult() {},
+    };
+  });
+  await page2.goto(base + '/assets/tex/engine.html');
+  const r = await page2.evaluate(async () => {
+    for (let i = 0; i < 600 && !window.__ev.ready && !window.__ev.failed.length; i++) await new Promise(r => setTimeout(r, 200));
+    return window.__ev;
+  });
+  const ok = r.ready === 1 && r.again >= 2 * names.length;
+  if (!ok) failed++;
+  console.log(`${ok ? 'PASS' : 'FAIL'} app engine (worker): starts although reads stall ${JSON.stringify(r)}`);
 }
 await browser.close();
 server.close();

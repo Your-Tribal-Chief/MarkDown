@@ -44,6 +44,17 @@ class DeviceEndToEndTest {
         }
     }
 
+    /** Creates a project from the default template; taps again if a busy emulator lost the first tap. */
+    private fun newProject() {
+        fun dialogOpen() = compose.onAllNodes(hasText("Create") and hasClickAction()).fetchSemanticsNodes().isNotEmpty()
+        for (attempt in 1..5) {
+            if (dialogOpen()) break
+            compose.onNodeWithText("New project").performClick()
+            runCatching { compose.waitUntil(5_000) { dialogOpen() } }
+        }
+        compose.onNode(hasText("Create") and hasClickAction()).performClick()
+    }
+
     private fun tab(label: String) = compose.onNode(hasText(label) and hasClickAction()).performClick()
 
     @Test fun everyTabOpensWithoutCrashing() {
@@ -56,8 +67,7 @@ class DeviceEndToEndTest {
 
     @Test fun latexProjectCompilesToARealPdfOnDevice() {
         tab("LaTeX")
-        compose.onNodeWithText("New project").performClick()
-        compose.onNodeWithText("Create").performClick()
+        newProject()
 
         // The engine loads TeX Live into the WebView; Compile becomes clickable once it's ready.
         waitOrExplain(300_000) {
@@ -83,8 +93,7 @@ class DeviceEndToEndTest {
     /** The reported bug: a folder could be created, but nothing could be created or imported into it. */
     @Test fun filesCanBeCreatedInsideAFolder() {
         tab("LaTeX")
-        compose.onNodeWithText("New project").performClick()
-        compose.onNodeWithText("Create").performClick()
+        newProject()
         waitOrExplain(60_000) { compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("Project files")).fetchSemanticsNodes().isNotEmpty() }
 
         compose.onNode(androidx.compose.ui.test.hasContentDescription("Project files")).performClick()

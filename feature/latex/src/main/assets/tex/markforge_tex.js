@@ -32,7 +32,7 @@
   // Lists TeX writes on one pass and typesets on the next.
   var LISTS = /\.(toc|lof|lot|lol|loa|nav|bbl|ind|gls|acr|nls)$/;
   // Things a TeX Live package can provide: the app downloads it and compiles again (PackageDownloads.kt).
-  var MISSING = /File `[^'\n]+\.(sty|cls|clo|ldf|def|fd|cfg|bbx|cbx|lbx|code\.tex)' not found|not loadable: Metric \(TFM\)|Font [^\s]+ at \d+ not found|cannot open (Type 1 font|encoding file)|couldn't open style file|kpathsea: Running mktex(tfm|mf)/;
+  var MISSING = /[Ff]ile `[^'\n]+\.(sty|cls|clo|ldf|def|fd|cfg|bbx|cbx|lbx|code\.tex)' not found|not loadable: Metric \(TFM\)|Font [^\s]+ at \d+ not found|cannot open (Type 1 font|encoding file)|couldn't open style file|kpathsea: Running mktex(tfm|mf)/;
   var SOURCE = /\.(tex|ltx|sty|cls|clo|def|bbx|cbx)$/i;
   var TEXT = /\.(tex|ltx|bib|sty|cls|bst|def|cfg|clo|txt|dtx|ins|bbx|cbx|lbx|csv|dat)$/i;
   var DEFAULT_PASSES = 5;

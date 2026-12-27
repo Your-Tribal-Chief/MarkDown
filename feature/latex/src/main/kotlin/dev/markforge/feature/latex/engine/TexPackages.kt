@@ -493,6 +493,11 @@ class TexPackages(
         /** TeX code that lets a failed document compile with the fonts on the phone, or null. */
         const val LATIN_MODERN = "\\RequirePackage{lmodern}"
 
+        const val NO_EXPANSION = "\\PassOptionsToPackage{expansion=false}{microtype}"
+
+        /** microtype asked to stretch a font that has no scalable form here (pdfTeX doesn't say which). */
+        fun expansionFailed(log: String): Boolean = log.replace("\r", "").replace("\n", "").contains("auto expansion is only possible with scalable fonts")
+
         /**
          * pdfTeX can't make bitmap fonts on the phone. T1-encoded Computer Modern
          * (\\usepackage[T1]{fontenc} without lmodern, common in templates) exists only as bitmaps

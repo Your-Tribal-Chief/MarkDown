@@ -33,7 +33,7 @@ class TexDependenciesTest {
         """.trimIndent()
         assertEquals(
             setOf(
-                "report.cls", "biblatex.sty", "ieee.bbx", "ieee.cbx", "newtxtext.sty", "newtxmath.sty", "pgfgantt.sty", "babel.sty", "bengali.ldf",
+                "report.cls", "biblatex.sty", "ieee.bbx", "ieee.cbx", "newtxtext.sty", "qtmr.pfb", "newtxmath.sty", "pgfgantt.sty", "babel.sty", "bengali.ldf",
                 "english.ldf", "fontenc.sty", "lgrenc.def", "t1enc.def", "tikzlibrarycalc.code.tex", "tikzlibraryarrows.meta.code.tex",
                 "beamerthememetropolis.sty", "IEEEtran.bst", "a_b.sty",
             ),
@@ -139,5 +139,20 @@ class TexDependenciesTest {
         val again = PackageDownloads.compile(pk, sequenceOf("\\usepackage{one}"), emptySet(), known = o.packages, progress = {}) { _, _ -> result("fine", pdf = true) }
         assertEquals(setOf("two", "font", "one"), again.packages)
         assertEquals(before, net.fetched.size)
+    }
+
+    @Test fun aFontMicrotypeCantStretchIsFoundWithExpansionOff() {
+        val net = FakeNet(mapOf("gyre" to mapOf("fonts/type1/gyre/qplr.pfb" to "x")))
+        val preambles = ArrayList<String>()
+        val o = PackageDownloads.compile(packages(net), sequenceOf(""), emptySet(), progress = {}) { preamble, _ ->
+            preambles += preamble
+            when {
+                net.fetched.isNotEmpty() -> result("fine", pdf = true)
+                preamble.isEmpty() -> result("pdfTeX error (font expansion): auto expansion is only possible with scalable fonts.", pdf = false)
+                else -> result("!pdfTeX error: /bin/busytex (file qplr): Font qplr at 600 not found", pdf = false, partial = true)
+            }
+        }
+        assertTrue(o.result.success)
+        assertEquals(listOf("", TexPackages.NO_EXPANSION, ""), preambles)
     }
 }
