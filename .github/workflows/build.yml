@@ -62,6 +62,8 @@ jobs:
       GRADLE: ./gradlew --no-daemon --stacktrace -Dorg.gradle.jvmargs=-Xmx4g
       # Runs the real on-device-engine compile test (headless Chrome + the shipped WASM assets).
       MF_TEX_SMOKE: '1'
+      # Downloads a real package from TeX Live 2023 (TexPackagesTest.downloadsARealPackage).
+      MF_NET_TEST: '1'
       MARKFORGE_KEYSTORE_B64: ${{ secrets.MARKFORGE_KEYSTORE_B64 }}
       MARKFORGE_KEYSTORE_PASSWORD: ${{ secrets.MARKFORGE_KEYSTORE_PASSWORD }}
       MARKFORGE_KEY_ALIAS: ${{ secrets.MARKFORGE_KEY_ALIAS }}
@@ -85,13 +87,21 @@ jobs:
       - name: Install tooling (smoke test, TeX bundle trimmer)
         run: |
           npm ci --prefix tools/texsmoke --no-audit --no-fund
-          python3 -m pip install --user --break-system-packages lz4 || python3 -m pip install --user lz4
+          python3 -m pip install --user --break-system-packages lz4 brotli || python3 -m pip install --user lz4 brotli
 
       - name: Cache TeX engine bundle
         uses: actions/cache@v4
         with:
           path: .texbundle-cache
           key: texbundle-${{ hashFiles('feature/latex/texbundle.lock.json') }}
+
+      # Robolectric downloads its Android jars from Maven Central at test time; when Central rate-
+      # limits the runner, the Room/DataStore tests fail. Keep them between runs.
+      - name: Cache Robolectric jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}
 
       - run: chmod +x gradlew
 
@@ -132,15 +142,20 @@ jobs:
           DEBUG=$(ls app/build/outputs/apk/debug/*.apk | head -n1)
           test -f "$APK" || { echo "::error title=Release APK::not built"; exit 1; }
           SIZE=$(du -h "$APK" | cut -f1); DSIZE=$(du -h "$DEBUG" | cut -f1)
-          for f in assets/tex/busytex.wasm assets/tex/texlive-basic.data assets/tex/ubuntu-texlive-latex-extra.data assets/tex/pgf.bundle assets/tex/markforge_tex.js assets/tex/engine.html assets/templates/beamer/main.tex assets/reader/mathjax/tex-svg-full.js assets/reader/lib/markdown-it.min.js assets/reader/lib/highlight.min.js assets/reader/lib/mermaid.min.js assets/reader/reader.html; do
-            unzip -l "$APK" | grep -q "$f" || { echo "::error title=Missing offline asset::$f is not in the APK"; exit 1; }
+          # List once: "unzip | grep -q" can fail under pipefail when grep exits early (SIGPIPE).
+          LISTING=$(unzip -l "$APK")
+          for f in assets/tex/busytex.wasm assets/tex/texlive-basic.data assets/tex/ubuntu-texlive-latex-extra.data assets/tex/pgf.bundle assets/tex/markforge_tex.js assets/tex/engine.html assets/tex/engine_bridge.js assets/tex/engine_worker.js assets/templates/beamer/main.tex assets/reader/mathjax/tex-svg-full.js assets/reader/lib/markdown-it.min.js assets/reader/lib/highlight.min.js assets/reader/lib/mermaid.min.js assets/reader/reader.html; do
+            grep -q "$f" <<< "$LISTING" || { echo "::error title=Missing offline asset::$f is not in the APK"; exit 1; }
           done
-          FONTS=$(unzip -l "$APK" | grep -c 'res/font/\|res/[a-zA-Z0-9_-]*\.ttf' || true)
-          TEXMB=$(unzip -l "$APK" | awk '/assets\/tex\//{s+=$1} END{printf "%.0f", s/1048576}')
-          TESTS=$(find . -path '*/build/test-results/*' -name '*.xml' -exec grep -ho 'tests="[0-9]*"' {} + | grep -o '[0-9]*' | paste -sd+ | bc)
-          FAILS=$(find . -path '*/build/test-results/*' -name '*.xml' -exec grep -ho 'failures="[0-9]*"' {} + | grep -o '[0-9]*' | paste -sd+ | bc)
-          CERT=$(keytool -printcert -jarfile "$APK" | grep -m1 'SHA256:' | awk '{print $2}')
-          LINE="release_apk=$SIZE debug_apk=$DSIZE fonts=$FONTS tex_assets_mb=$TEXMB unit_tests=$TESTS failures=$FAILS cert=$CERT"
+          FONTS=$(grep -c 'res/font/\|res/[a-zA-Z0-9_-]*\.ttf' <<< "$LISTING" || true)
+          TEXMB=$(awk '/assets\/tex\//{s+=$1} END{printf "%.0f", s/1048576}' <<< "$LISTING")
+          TESTS=$(find . -path '*/build/test-results/*' -name '*.xml' -exec grep -ho 'tests="[0-9]*"' {} + | grep -o '[0-9]*' | paste -sd+ | bc || echo "?")
+          FAILS=$(find . -path '*/build/test-results/*' -name '*.xml' -exec grep -ho 'failures="[0-9]*"' {} + | grep -o '[0-9]*' | paste -sd+ | bc || echo "?")
+          # The release APK has only v2/v3 signatures (minSdk 26), which keytool -jarfile can't read.
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n1 || true)
+          CERT=$( { [ -n "$APKSIGNER" ] && "$APKSIGNER" verify --print-certs "$APK" 2>/dev/null || true; } | grep -m1 'SHA-256' | awk '{print $NF}' || true)
+          SIZEB=$(stat -c %s "$APK")
+          LINE="release_apk=$SIZE ($SIZEB bytes) debug_apk=$DSIZE fonts=$FONTS tex_assets_mb=$TEXMB unit_tests=$TESTS failures=$FAILS cert=$CERT"
           echo "::notice title=APK verified::$LINE"
           echo "APK: $LINE" >> report-build.txt
           VERSION=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | cut -d'"' -f2)
@@ -154,6 +169,23 @@ jobs:
             MarkForge.apk
             MarkForge-*.apk
           if-no-files-found: error
+
+      # The download-and-compile check (PackageDownloadCompileTest): logs and the packages it fetched.
+      - name: Collect the TeX package download check
+        if: always()
+        run: |
+          D=feature/latex/build/texpkg-check
+          if [ -d "$D" ]; then
+            { echo "===== TeX package download check"; cat "$D/report.txt" 2>/dev/null || echo "(no report)"; } >> report-build.txt
+            tar czf texpkg-check.tgz -C "$D" . || true
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: report-texpkg
+          path: texpkg-check.tgz
+          if-no-files-found: ignore
 
       - name: Report failure details
         if: failure()
@@ -200,7 +232,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Install the TeX bundle trimmer's dependency
-        run: python3 -m pip install --user --break-system-packages lz4 || python3 -m pip install --user lz4
+        run: python3 -m pip install --user --break-system-packages lz4 brotli || python3 -m pip install --user lz4 brotli
 
       - name: Cache TeX engine bundle
         uses: actions/cache@v4
@@ -223,7 +255,7 @@ jobs:
           api-level: 34
           target: google_apis
           arch: x86_64
-          ram-size: 4096M
+          ram-size: 6144M
           disk-size: 8000M
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
@@ -239,7 +271,7 @@ jobs:
         run: |
           python3 .github/scripts/annotate_failures.py device-log.txt logcat.txt --notice-only-on-success | tee report-device.txt
           if [ -f release-smoke.txt ]; then echo "RELEASE SMOKE"; tail -n 40 release-smoke.txt; fi | tee -a report-device.txt
-          if [ -f logcat-release.txt ]; then grep -E "FATAL|AndroidRuntime|MarkForge" logcat-release.txt | tail -n 60 | tee -a report-device.txt; fi
+          if [ -f logcat-release.txt ]; then grep -E "FATAL|AndroidRuntime|MarkForge" logcat-release.txt | grep -v "uiautomator\|RuntimeInit\|boot image\|lock profiling\|Shutting down VM" | tail -n 60 | tee -a report-device.txt; fi
 
       - name: Collect screenshots
         if: always()
@@ -279,7 +311,9 @@ jobs:
   release:
     name: Publish APK
     needs: [apply, build, device-tests]
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    # main publishes the "latest" release; other branches publish a "build-<branch>" pre-release,
+    # so a tested APK of a branch can be installed before it is merged.
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -303,10 +337,12 @@ jobs:
           NOTES="MarkForge $VERSION from commit ${SHA::7} (CI run #${GITHUB_RUN_NUMBER}). Tested on an Android 14 emulator.
           Install: download MarkForge.apk on your phone, open it, and allow installs from this source when Android asks.
           Builds are signed with the same key from 0.5.0 on, so later versions install as updates."
-          gh release delete latest --yes --cleanup-tag 2>/dev/null || true
+          TAG=latest; TITLE="MarkForge $VERSION (latest build)"
+          if [ "$GITHUB_REF_NAME" != "main" ]; then TAG="build-${GITHUB_REF_NAME//\//-}"; TITLE="MarkForge $VERSION (branch $GITHUB_REF_NAME)"; fi
+          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
           FILES="MarkForge.apk MarkForge-$VERSION.apk"; if [ -f MarkForge-screenshots.zip ]; then FILES="$FILES MarkForge-screenshots.zip"; fi
-          gh release create latest $FILES --target "$SHA" --prerelease \
-            --title "MarkForge $VERSION (latest build)" --notes "$NOTES"
+          gh release create "$TAG" $FILES --target "$SHA" --prerelease \
+            --title "$TITLE" --notes "$NOTES"
 
   # Publishes a plain-text status report for every run (readable without the GitHub API).
   status:
@@ -339,11 +375,12 @@ jobs:
             echo "build: ${{ needs.build.result }}"
             echo "device-tests: ${{ needs.device-tests.result }}"
             echo "release: ${{ needs.release.result }}"
-            echo; echo "===== build"; cat report-build.txt 2>/dev/null
-            echo; echo "===== device"; cat report-device.txt 2>/dev/null
+            echo; echo "===== build"; cat report-build.txt 2>/dev/null || true
+            echo; echo "===== device"; cat report-device.txt 2>/dev/null || true
           } > ci-status.txt
           cat ci-status.txt
           FILES="ci-status.txt"
+          if [ -f texpkg-check.tgz ]; then FILES="$FILES texpkg-check.tgz"; fi
           if [ -d screenshots ] && ls screenshots/*.png >/dev/null 2>&1; then (cd screenshots && zip -q ../screens.zip *.png); FILES="$FILES screens.zip"; fi
           gh release delete "$TAG" --repo "$REPO" --yes --cleanup-tag 2>/dev/null || true
           gh release create "$TAG" $FILES --repo "$REPO" --target "${{ needs.apply.outputs.sha || github.sha }}" --prerelease \

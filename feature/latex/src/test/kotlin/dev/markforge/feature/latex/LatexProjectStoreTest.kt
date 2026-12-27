@@ -133,4 +133,25 @@ class LatexProjectStoreTest {
         }
         assertTrue(File(assets, "templates/paper/refs.bib").readText().contains("@book{lamport1994"))
     }
+
+    @Test fun theMainFileIsTheWholeDocumentNotAFigureOrTest() {
+        val doc = "\\documentclass{report}\n\\begin{document}\n\\tableofcontents\n\\include{chapters/one}\n\\end{document}\n"
+        val p = store.create(
+            "zip",
+            mapOf(
+                "a_figure.tex" to "\\documentclass{standalone}\n\\begin{document}x\\end{document}".toByteArray(),
+                "check_test.tex" to "\\documentclass{article}\n\\begin{document}x\\end{document}".toByteArray(),
+                "zz_report_g10.tex" to doc.toByteArray(),
+                "chapters/one.tex" to "% \\documentclass{article}\nText".toByteArray(),
+            ),
+        )
+        assertEquals("zz_report_g10.tex", p.mainFile)
+    }
+
+    @Test fun aBibliographyThatCameWithTheProjectIsCompiledAndKept() {
+        val p = store.create("arxiv", mapOf("main.tex" to "x".toByteArray(), "main.bbl" to "\\bibitem{a}".toByteArray()))
+        assertTrue(CompileManifest.entries(store.tree(p), p.mainFile).any { it.path == "main.bbl" })
+        store.cleanBuildFiles(p)
+        assertTrue(File(p.rootPath, "main.bbl").isFile)
+    }
 }

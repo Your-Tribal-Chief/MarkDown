@@ -27,6 +27,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -47,6 +48,7 @@ import dev.markforge.core.designsystem.component.LiquidGlassCard
 import dev.markforge.core.designsystem.icon.MarkForgeIcons
 import dev.markforge.core.model.LatexProject
 import dev.markforge.feature.latex.project.LatexTemplate
+import dev.markforge.feature.latex.project.ZipSupport
 import kotlinx.coroutines.delay
 import org.koin.androidx.compose.koinViewModel
 
@@ -63,8 +65,13 @@ fun LatexHomeScreen(
     var deleting by remember { mutableStateOf<LatexProject?>(null) }
     var exporting by remember { mutableStateOf<LatexProject?>(null) }
     val importing by viewModel.importing.collectAsStateWithLifecycle()
+    val packagesInfo by viewModel.packagesInfo.collectAsStateWithLifecycle()
+    var clearingPackages by remember { mutableStateOf(false) }
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) viewModel.importFolder(uri, onOpenProject)
+    }
+    val pickZip = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel.importZip(uri, onOpenProject)
     }
     val exportZip = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         val p = exporting
@@ -88,13 +95,20 @@ fun LatexHomeScreen(
         item {
             LargeTitle("LaTeX", subtitle = "Write and compile to PDF on this phone. No internet or server needed.")
             Spacer(Modifier.height(16.dp))
-            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            // Wraps on narrow phones: in a scrolling row, Import .zip was off screen with nothing to show it.
+            @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+            androidx.compose.foundation.layout.FlowRow(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 GlassPillButton("New project", { creating = true }, icon = MarkForgeIcons.Add, prominent = true)
                 GlassPillButton("Import folder", { pickFolder.launch(null) }, icon = MarkForgeIcons.FolderOpen, enabled = !importing)
+                GlassPillButton("Import .zip", { pickZip.launch(ZipSupport.ZIP_TYPES) }, icon = MarkForgeIcons.FolderOpen, enabled = !importing)
             }
             if (importing) {
                 Text(
-                    "Copying the folder into MarkForge…",
+                    "Importing into MarkForge…",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp),
@@ -103,6 +117,7 @@ fun LatexHomeScreen(
             message?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp))
             }
+            PackagesRow(packagesInfo, onToggle = viewModel::setAutoDownload, onClear = { clearingPackages = true })
         }
         val list = projects
         if (list != null && list.isEmpty()) {
@@ -112,7 +127,8 @@ fun LatexHomeScreen(
                     Spacer(Modifier.height(6.dp))
                     Text(
                         "Start from a template (article, two-column paper, math assignment, Beamer slides or CV), or import " +
-                            "a folder that already has your .tex files, for example a project downloaded from Overleaf. " +
+                            "a folder or a .zip that already has your .tex files, for example a project downloaded from " +
+                            "Overleaf (Menu > Download > Source). " +
                             "The first compile loads TeX Live into memory and takes a little longer.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -168,6 +184,15 @@ fun LatexHomeScreen(
             renaming = null
         }
     }
+    if (clearingPackages) {
+        AlertDialog(
+            onDismissRequest = { clearingPackages = false },
+            title = { Text("Remove downloaded packages?") },
+            text = { Text("${packagesInfo.names.size} TeX packages downloaded from TeX Live are removed. They are downloaded again when a document needs them.") },
+            confirmButton = { TextButton(onClick = { viewModel.clearPackages(); clearingPackages = false }) { Text("Remove") } },
+            dismissButton = { TextButton(onClick = { clearingPackages = false }) { Text("Cancel") } },
+        )
+    }
     deleting?.let { p ->
         AlertDialog(
             onDismissRequest = { deleting = null },
@@ -176,6 +201,38 @@ fun LatexHomeScreen(
             confirmButton = { TextButton(onClick = { viewModel.delete(p); deleting = null }) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
         )
+    }
+}
+
+/** Missing-package downloads: on/off, and what has been downloaded so far. */
+@Composable
+private fun PackagesRow(info: LatexHomeViewModel.PackagesInfo, onToggle: (Boolean) -> Unit, onClear: () -> Unit) {
+    Column(Modifier.padding(horizontal = 22.dp, vertical = 4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Download missing packages", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "When a document needs a class or package that isn't built in (acmart, IEEEtran, …), " +
+                        "it is downloaded from TeX Live once and then works offline.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = info.autoDownload, onCheckedChange = onToggle)
+        }
+        if (info.names.isNotEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Downloaded: ${info.names.joinToString()} (%.1f MB)".format(info.bytes / 1e6),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                TextButton(onClick = onClear) { Text("Remove") }
+            }
+        }
     }
 }
 

@@ -23,6 +23,9 @@ import dev.markforge.feature.latex.engine.TexEngine
 import dev.markforge.feature.latex.project.CompileManifest
 import dev.markforge.feature.latex.project.GraphicsPath
 import dev.markforge.feature.latex.project.LatexProjectStore
+import dev.markforge.feature.latex.project.ProjectSources
+import dev.markforge.feature.latex.project.ZipSupport
+import dev.markforge.feature.latex.engine.PackageDownloads
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -52,6 +55,10 @@ data class ProjectUiState(
     val error: String? = null,
     /** A long file operation in progress (e.g. importing a folder). */
     val busy: String? = null,
+    /** When the compile in progress started (for the elapsed-time display). */
+    val compileStartedAt: Long? = null,
+    /** What the package downloader is doing during a compile ("Downloading acmart…"). */
+    val fetching: String? = null,
 )
 
 class LatexProjectViewModel(
@@ -65,6 +72,10 @@ class LatexProjectViewModel(
     val engineStatus: StateFlow<EngineStatus> = engine.status
     val engineProgress: StateFlow<String?> = engine.progress
     private var autosave: Job? = null
+    /** Packages the last compile downloaded (named in the "Compiled" message). */
+    private var lastFetched: List<String> = emptyList()
+    /** The last compile replaced bitmap-only fonts with Latin Modern. */
+    private var usedLatinModern = false
 
     init {
         viewModelScope.launch {
@@ -151,29 +162,76 @@ class LatexProjectViewModel(
     fun compile() {
         val p = _state.value.project ?: return
         if (_state.value.compiling) return
+        // After a crash (e.g. Android reclaimed memory), Compile starts a fresh engine first.
+        if (engine.status.value is EngineStatus.Failed) engine.restart()
         viewModelScope.launch {
-            _state.update { it.copy(compiling = true) }
+            _state.update { it.copy(compiling = true, compileStartedAt = System.currentTimeMillis()) }
             saveNow()
             val dir = File(p.rootPath)
-            val result = withContext(Dispatchers.IO) {
-                val entries = CompileManifest.entries(store.tree(p), p.mainFile)
-                engine.compile(dir, entries, p.mainFile)
-            }
+            val result = compileFetchingPackages(p, dir)
             _state.update {
                 it.copy(
                     compiling = false,
+                    compileStartedAt = null,
+                    fetching = null,
                     result = result,
                     pdfPath = result.pdfPath ?: it.pdfPath,
                     pdfVersion = if (result.success) System.currentTimeMillis() else it.pdfVersion,
-                    message = if (result.success) {
-                        "Compiled in %.1f s (%d %s)".format(result.durationMs / 1000.0, result.passes, if (result.passes == 1) "pass" else "passes")
-                    } else {
-                        null
+                    message = when {
+                        result.success && result.errors.isNotEmpty() ->
+                            "PDF made, but the document has ${result.errors.size} ${if (result.errors.size == 1) "error" else "errors"}. Tap the bar below to see them."
+                        result.success -> "Compiled in %s (%d %s)".format(formatDuration(result.durationMs), result.passes, if (result.passes == 1) "pass" else "passes") +
+                            (if (lastFetched.isNotEmpty()) ". Downloaded from TeX Live and kept for offline use: ${lastFetched.joinToString()}" else "") +
+                            if (usedLatinModern) ". Used Latin Modern for fonts that exist here only as bitmaps (looks the same as Computer Modern)" else ""
+                        result.stopped -> "Compile stopped."
+                        else -> null
                     },
                 )
             }
             refreshTree()
         }
+    }
+
+    /**
+     * Downloads the TeX Live packages the project needs and compiles it ([PackageDownloads]).
+     * Downloaded packages stay on the phone for every project.
+     */
+    private suspend fun compileFetchingPackages(p: LatexProject, dir: File): CompileResult = withContext(Dispatchers.IO) {
+        if (!File(dir, p.mainFile).isFile) {
+            val message = "This project has no .tex file to compile"
+            return@withContext CompileResult(
+                success = false, pdfPath = null, log = message, passes = 0, durationMs = 0,
+                diagnostics = listOf(CompileError(message, dev.markforge.core.model.Severity.ERROR, hint = "Add your main .tex file, or import the .zip that holds it.")),
+            )
+        }
+        suspend fun once(preamble: String = "", stopOnMissing: Boolean = false) =
+            engine.compile(dir, CompileManifest.entries(store.tree(p), p.mainFile), p.mainFile, preamble = preamble, stopOnMissing = stopOnMissing)
+        if (!LatexSettings.autoDownload(appContext)) {
+            lastFetched = emptyList()
+            engine.packages.active = null
+            return@withContext once()
+        }
+        // Show how far a download is ("Downloading newtx: 2.3 MB"), so a slow connection doesn't look stuck.
+        val started = System.currentTimeMillis()
+        engine.packages.onDownload = { what, bytes -> _state.update { it.copy(fetching = "Downloading %s: %.1f MB".format(what, bytes / 1e6)) } }
+        val outcome = try {
+            PackageDownloads.compile(
+                engine.packages,
+                sources = ProjectSources.texts(dir),
+                own = ProjectSources.names(dir),
+                known = ProjectSources.knownPackages(dir),
+                progress = { line -> _state.update { it.copy(fetching = line) } },
+            ) { preamble, stopOnMissing -> once(preamble, stopOnMissing) }
+        } finally {
+            engine.packages.onDownload = null
+        }
+        usedLatinModern = outcome.usedLatinModern
+        _state.update { it.copy(fetching = null) }
+        lastFetched = outcome.downloaded
+        if (outcome.result.success) ProjectSources.rememberPackages(dir, outcome.packages)
+        // The time and passes the user waited for, not only the last round's.
+        val result = outcome.result.copy(durationMs = System.currentTimeMillis() - started)
+        if (outcome.problems.isEmpty()) result else result.copy(diagnostics = outcome.problems + result.diagnostics)
     }
 
     /** Opens the file an error points at and scrolls to its line. */
@@ -195,6 +253,14 @@ class LatexProjectViewModel(
     }
 
     fun jumpHandled() = _state.update { it.copy(jumpLine = null) }
+
+    /** Stops the compile in progress right away. */
+    fun stopCompile() {
+        if (_state.value.compiling) engine.cancel()
+    }
+
+    /** Starts a fresh TeX engine (after it failed to start or was stopped by Android). */
+    fun restartEngine() = engine.restart()
 
     /* ------------------------- files ------------------------- */
 
@@ -278,6 +344,20 @@ class LatexProjectViewModel(
         )
     }
 
+    /** Unpacks a picked .zip into [folder] of this project. Files that already exist are kept. */
+    fun importZip(uri: Uri, folder: String) = fileOp { p ->
+        _state.update { it.copy(busy = "Unpacking the .zip…") }
+        try {
+            ZipSupport.useOwnPathChecks()
+            val name = displayName(uri) ?: "archive.zip"
+            val stats = store.importZipInto(p, folder, ZipSupport.opener(appContext, uri))
+            refreshTree()
+            say("Unpacked $name into ${folder.ifEmpty { "the project" }}: ${stats.summary()}." + if (stats.skipped.isNotEmpty()) " Skipped: " + stats.skipped.take(3).joinToString() else "")
+        } finally {
+            _state.update { it.copy(busy = null) }
+        }
+    }
+
     /** Copies a picked folder (and everything in it) into [folder] of this project. */
     fun importFolder(treeUri: Uri, folder: String) = fileOp { p ->
         _state.update { it.copy(busy = "Copying the folder…") }
@@ -325,6 +405,8 @@ class LatexProjectViewModel(
         }
     }
 
+    private fun displayName(uri: Uri): String? = ZipSupport.displayName(appContext, uri)
+
     private fun readUri(uri: Uri): Pair<String, ByteArray>? = runCatching {
         val resolver = appContext.contentResolver
         val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
@@ -342,4 +424,12 @@ class LatexProjectViewModel(
         if (p != null && rel != null && s.dirty) runCatching { store.write(p, rel, s.editor.text) }
     }
 
+}
+
+/** "8.4 s", "1 min 05 s". */
+internal fun formatDuration(ms: Long): String {
+    val seconds = ms / 1000.0
+    if (seconds < 60) return "%.1f s".format(seconds)
+    val total = (ms / 1000).toInt()
+    return "%d min %02d s".format(total / 60, total % 60)
 }

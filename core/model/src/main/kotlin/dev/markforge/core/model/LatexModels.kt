@@ -43,12 +43,17 @@ data class CompileError(
 )
 
 data class CompileResult(
+    /** There is a PDF. The document can still have [errors]: like on Overleaf, TeX carries on after most of them. */
     val success: Boolean,
     val pdfPath: String?,
     val log: String,
     val diagnostics: List<CompileError>,
     val passes: Int,
     val durationMs: Long,
+    /** The user stopped the compile. */
+    val stopped: Boolean = false,
+    /** TeX ended after one pass because a TeX Live file is missing that may still be downloaded. */
+    val partial: Boolean = false,
 ) {
     val errors: List<CompileError> get() = diagnostics.filter { it.severity == Severity.ERROR }
     val warnings: List<CompileError> get() = diagnostics.filter { it.severity != Severity.ERROR }

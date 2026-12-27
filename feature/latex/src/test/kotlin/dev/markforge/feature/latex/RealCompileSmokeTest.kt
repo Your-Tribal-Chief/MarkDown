@@ -19,7 +19,7 @@ class RealCompileSmokeTest {
         val root = File(System.getProperty("markforge.root"))
         val bundle = File(System.getProperty("markforge.texbundle"))
         val script = File(root, "tools/texsmoke/smoke.mjs")
-        assertTrue("engine not downloaded: $bundle", File(bundle, "busytex.wasm").isFile)
+        assertTrue("engine not downloaded: $bundle", File(bundle, "busytex.wasm").isFile || File(bundle, "busytex.wasm.br").isFile)
         val process = ProcessBuilder("node", script.absolutePath, bundle.absolutePath, File(root, "feature/latex/src/main/assets/tex").absolutePath)
             .directory(script.parentFile)
             .redirectErrorStream(true)
