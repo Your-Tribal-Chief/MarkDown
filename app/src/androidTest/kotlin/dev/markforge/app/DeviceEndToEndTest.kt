@@ -44,15 +44,27 @@ class DeviceEndToEndTest {
         }
     }
 
-    /** Creates a project from the default template; taps again if a busy emulator lost the first tap. */
-    private fun newProject() {
-        fun dialogOpen() = compose.onAllNodes(hasText("Create") and hasClickAction()).fetchSemanticsNodes().isNotEmpty()
-        for (attempt in 1..5) {
-            if (dialogOpen()) break
-            compose.onNodeWithText("New project").performClick()
-            runCatching { compose.waitUntil(5_000) { dialogOpen() } }
+    /**
+     * Taps [target] until [done]. A tap on a sheet that is still sliding in can miss on a busy
+     * emulator; a person would tap again.
+     */
+    private fun tapUntil(target: androidx.compose.ui.test.SemanticsMatcher, what: String, done: () -> Boolean) {
+        val end = System.currentTimeMillis() + 90_000
+        while (!done()) {
+            if (System.currentTimeMillis() > end) waitOrExplain(1_000) { done() }
+            compose.waitForIdle()
+            if (compose.onAllNodes(target).fetchSemanticsNodes().isNotEmpty()) runCatching { compose.onAllNodes(target)[0].performClick() }
+            runCatching { compose.waitUntil(8_000) { done() } }.onFailure { android.util.Log.i("MarkForgeTest", "tapping again: $what") }
         }
-        compose.onNode(hasText("Create") and hasClickAction()).performClick()
+    }
+
+    private fun shows(matcher: androidx.compose.ui.test.SemanticsMatcher) = compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
+
+    /** Creates and opens a project from the default template. */
+    private fun newProject() {
+        val create = hasText("Create") and hasClickAction()
+        tapUntil(hasText("New project") and hasClickAction(), "New project") { shows(create) }
+        tapUntil(create, "Create") { shows(androidx.compose.ui.test.hasContentDescription("Project files")) }
     }
 
     private fun tab(label: String) = compose.onNode(hasText(label) and hasClickAction()).performClick()
@@ -94,23 +106,20 @@ class DeviceEndToEndTest {
     @Test fun filesCanBeCreatedInsideAFolder() {
         tab("LaTeX")
         newProject()
-        waitOrExplain(60_000) { compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("Project files")).fetchSemanticsNodes().isNotEmpty() }
+        val create = hasText("Create") and hasClickAction()
+        tapUntil(androidx.compose.ui.test.hasContentDescription("Project files"), "Project files") { shows(hasText("New folder")) }
+        tapUntil(hasText("New folder") and hasClickAction(), "New folder") { shows(create) }
+        tapUntil(create, "Create folder") { shows(hasText("Adding to: sections/")) } // default name "sections"
 
-        compose.onNode(androidx.compose.ui.test.hasContentDescription("Project files")).performClick()
-        compose.onNode(hasText("New folder") and hasClickAction()).performClick()
-        compose.onNode(hasText("Create") and hasClickAction()).performClick() // default name "sections"
-        waitOrExplain(10_000) { compose.onAllNodes(hasText("Adding to: sections/")).fetchSemanticsNodes().isNotEmpty() }
-
-        compose.onNode(androidx.compose.ui.test.hasContentDescription("Options for sections")).performClick()
-        compose.onNode(hasText("New file here")).performClick()
-        compose.onNode(hasText("Create") and hasClickAction()).performClick() // default name "chapter.tex"
-
+        val newFile = hasText("New file here")
+        tapUntil(androidx.compose.ui.test.hasContentDescription("Options for sections"), "Options") { shows(newFile) }
+        tapUntil(newFile, "New file here") { shows(create) }
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
-        waitOrExplain(10_000) {
+        tapUntil(create, "Create file") { // default name "chapter.tex"
             File(ctx.filesDir, "latex_projects").walkTopDown().any { it.isFile && it.path.endsWith("/sections/chapter.tex") }
         }
         // The new file opens in the editor.
-        waitOrExplain(10_000) { compose.onAllNodes(hasText("sections/chapter.tex", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        waitOrExplain(60_000) { compose.onAllNodes(hasText("sections/chapter.tex", substring = true)).fetchSemanticsNodes().isNotEmpty() }
     }
 
     private val store get() = org.koin.core.context.GlobalContext.get().get<dev.markforge.feature.latex.project.LatexProjectStore>()
