@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -96,9 +95,12 @@ fun LatexHomeScreen(
         item {
             LargeTitle("LaTeX", subtitle = "Write and compile to PDF on this phone. No internet or server needed.")
             Spacer(Modifier.height(16.dp))
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            // Wraps on narrow phones: in a scrolling row, Import .zip was off screen with nothing to show it.
+            @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+            androidx.compose.foundation.layout.FlowRow(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 GlassPillButton("New project", { creating = true }, icon = MarkForgeIcons.Add, prominent = true)
                 GlassPillButton("Import folder", { pickFolder.launch(null) }, icon = MarkForgeIcons.FolderOpen, enabled = !importing)
